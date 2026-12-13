@@ -13,6 +13,15 @@ const SIGNING_DEPARTMENTS = {
 };
 export const REGISTER_CURRENCIES = ["USD", "RWF", "AED", "EUR", "TSH", "QAR"];
 export const STANDARD_CURRENCIES = ["USD", "RWF"];
+export const REQUISITION_CATEGORIES = [
+  "INSURANCE",
+  "TRANSPORT",
+  "CUSTOMS / BORDER",
+  "PORT CHARGES",
+  "HANDLING",
+  "OFFICE / ADMIN",
+  "OTHER",
+];
 
 export function getAllowedSigningCategories(currentUser, activeDepartment) {
   if (currentUser?.role === "Admin") return SIGNING_CATEGORIES;
@@ -225,10 +234,11 @@ export const SHEETS_SCHEMA = {
       { key: "date", label: "DATE", type: "date", required: true },
       { key: "requisitionNumber", label: "REF NO / REQUISITION NO", required: true, placeholder: "e.g. DRQ-1005-O-05/26" },
       { key: "department", label: "DEPARTMENT", type: "select", options: ["OPERATIONS", "SALES", "FINANCE", "CLEARING"] },
-      { key: "category", label: "CATEGORY", type: "select", required: true, options: ["INSURANCE", "TRANSPORT", "CUSTOMS / BORDER", "PORT CHARGES", "HANDLING", "OFFICE / ADMIN", "OTHER"] },
-      { key: "fileNo", label: "FILE NO", required: true, placeholder: "e.g. E70890526 (BPL)" },
-      { key: "awb", label: "BL / AWB", placeholder: "e.g. 032/2026" },
-      { key: "container", label: "CONTAINER NO", placeholder: "e.g. SUDU8529174" },
+      { key: "category", label: "CATEGORY", type: "category", required: true, options: REQUISITION_CATEGORIES },
+      { key: "fileNo", label: "FILE NO", type: "file-number", required: true, placeholder: "Choose a File No from the Register" },
+      { key: "client", label: "CLIENT", type: "readonly" },
+      { key: "awb", label: "BL / AWB", autoFromRegister: true, placeholder: "Filled from the File Register" },
+      { key: "container", label: "CONTAINER NO", autoFromRegister: true, placeholder: "Filled from the File Register" },
       { key: "truck", label: "TRUCK NO", placeholder: "e.g. RAD910K/RL8083" },
       { key: "description", label: "DESCRIPTION / SERVICE", required: true, placeholder: "e.g. PAYMENT ON GIT INSURANCE TO MUA" },
       { key: "quantity", label: "QUANTITY", type: "number", placeholder: "1" },
@@ -237,11 +247,13 @@ export const SHEETS_SCHEMA = {
     tableColumns: [
       { key: "date", label: "DATE" }, { key: "requisitionNumber", label: "REF NO" },
       { key: "department", label: "DEPARTMENT" }, { key: "category", label: "CATEGORY" },
-      { key: "fileNo", label: "FILE NO" }, { key: "awb", label: "BL/AWB" },
+      { key: "fileNo", label: "FILE NO" }, { key: "client", label: "CLIENT" },
+      { key: "awb", label: "BL/AWB" },
       { key: "container", label: "CONTAINER NO" }, { key: "truck", label: "TRUCK NO" },
       { key: "description", label: "DESCRIPTION/SERVICE" }, { key: "quantity", label: "QTY" },
       { key: "amountUsd", label: "AMOUNT/USD" }, { key: "amountRwf", label: "AMOUNT/RWF" },
-      { key: "momoCode", label: "MOMO CODE" },
+      { key: "momoCode", label: "MOMO CODE" }, { key: "approvalStatus", label: "APPROVAL STATUS" },
+      { key: "paymentStatus", label: "PAYMENT STATUS" },
     ],
   },
   COSTING: {
@@ -269,12 +281,15 @@ export const SHEETS_SCHEMA = {
       { key: "date", label: "DATE" }, { key: "generalService", label: "GENERAL SERVICE" },
       { key: "fileReference", label: "FILE REFERENCE" }, { key: "blNoRef", label: "BL NO/REF" },
       { key: "containerNos", label: "CONTAINER NOs" }, { key: "costService", label: "COST(SERVICE)" },
-      { key: "supplier", label: "SUPPLIER" }, { key: "actualCostUsd", label: "ACTUAL COSTS (USD)" },
+      { key: "supplier", label: "SUPPLIER" }, { key: "plannedCostUsd", label: "PLANNED COSTS (USD)" },
+      { key: "plannedCostRwf", label: "PLANNED COSTS (RWF)" },
+      { key: "actualCostUsd", label: "ACTUAL COSTS (USD)" },
       { key: "actualCostRwf", label: "ACTUAL COSTS (RWF)" }, { key: "costVatAmount", label: "VAT AMOUNT" },
       { key: "invoiceNo", label: "INVOICE NO" }, { key: "refundUsd", label: "REFUND (USD)" },
       { key: "refundRwf", label: "REFUND (RWF)" }, { key: "incomeUsd", label: "INCOME (USD)" },
       { key: "incomeRwf", label: "INCOME (RWF)" }, { key: "incomeVatUsd", label: "VAT AMOUNT (USD)" },
       { key: "incomeVatRwf", label: "VAT AMOUNT (RWF)" }, { key: "profit", label: "PROFIT" },
+      { key: "requisitionNumber", label: "REQUISITION REF" }, { key: "costStatus", label: "COST STATUS" },
     ],
   },
 };

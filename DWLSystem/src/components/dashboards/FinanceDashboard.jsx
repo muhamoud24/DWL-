@@ -6,17 +6,32 @@ function FinanceDashboard() {
   const [requisitions, setRequisitions] = useState([]);
   const [costing, setCosting] = useState([]);
   const [tabFilter, setTabFilter] = useState("PENDING");
+  const [error, setError] = useState("");
 
   useEffect(() => {
-    async function load() {
-      const [reqRows, costRows] = await Promise.all([
-        fetchSheetRows("REQUISITION"),
-        fetchSheetRows("COSTING"),
-      ]);
-      setRequisitions([...reqRows]);
-      setCosting([...costRows]);
-    }
-    load();
+    let active = true;
+    Promise.all([
+      fetchSheetRows("REQUISITION"),
+      fetchSheetRows("COSTING"),
+    ])
+      .then(([reqRows, costRows]) => {
+        if (!active) return;
+        setRequisitions([...reqRows]);
+        setCosting([...costRows]);
+        setError("");
+      })
+      .catch((loadError) => {
+        if (active) {
+          setError(
+            loadError instanceof Error
+              ? loadError.message
+              : "Could not load finance dashboard data.",
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const stats = useMemo(() => {
@@ -79,6 +94,12 @@ function FinanceDashboard() {
       <h3 style={{ marginTop: 0, color: "#0f172a" }}>
         Finance Department Summary & Requisition Control
       </h3>
+
+      {error && (
+        <p className="login-error" role="alert">
+          {error}
+        </p>
+      )}
 
       {/* KPI Cards */}
       <div

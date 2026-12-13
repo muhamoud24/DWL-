@@ -11,23 +11,39 @@ function SalesDashboard() {
   const [shipments, setShipments] = useState([]);
   const [lastSynced, setLastSynced] = useState("");
   const [stageFilter, setStageFilter] = useState("ALL");
+  const [loadError, setLoadError] = useState("");
 
-  async function loadRealTimeData() {
-    const [crmRows, fileRows] = await Promise.all([
+  function loadRealTimeData(isActive) {
+    return Promise.all([
       fetchSheetRows("CRM_CLIENTS"),
       fetchSheetRows("FILE_REGISTER"),
-    ]);
-    setClients([...crmRows]);
-    setShipments([...fileRows]);
-    setLastSynced(new Date().toLocaleTimeString());
+    ])
+      .then(([crmRows, fileRows]) => {
+        if (isActive && !isActive()) return;
+        setClients([...crmRows]);
+        setShipments([...fileRows]);
+        setLastSynced(new Date().toLocaleTimeString());
+        setLoadError("");
+      })
+      .catch((error) => {
+        if (isActive && !isActive()) return;
+        setLoadError(
+          error instanceof Error
+            ? error.message
+            : "Could not load sales dashboard data.",
+        );
+      });
   }
 
   useEffect(() => {
-    loadRealTimeData();
-    const interval = setInterval(loadRealTimeData, 15000);
-    const onStorageSync = () => loadRealTimeData();
+    let active = true;
+    const sync = () => loadRealTimeData(() => active);
+    sync();
+    const interval = setInterval(sync, 15000);
+    const onStorageSync = sync;
     window.addEventListener("storage", onStorageSync);
     return () => {
+      active = false;
       clearInterval(interval);
       window.removeEventListener("storage", onStorageSync);
     };
@@ -84,16 +100,25 @@ function SalesDashboard() {
   }, [clients, shipments]);
 
   async function handleQuickStageChange(clientCode, newStage) {
-    const updated = await updateSheetRowByKey(
-      "CRM_CLIENTS",
-      "clientCode",
-      clientCode,
-      {
-        pipelineStage: newStage,
-      },
-    );
-    setClients([...updated]);
-    setLastSynced(new Date().toLocaleTimeString());
+    setLoadError("");
+    try {
+      const updated = await updateSheetRowByKey(
+        "CRM_CLIENTS",
+        "clientCode",
+        clientCode,
+        {
+          pipelineStage: newStage,
+        },
+      );
+      setClients([...updated]);
+      setLastSynced(new Date().toLocaleTimeString());
+    } catch (error) {
+      setLoadError(
+        error instanceof Error
+          ? error.message
+          : "Could not update the client pipeline stage.",
+      );
+    }
   }
 
   const visibleClients = useMemo(() => {
@@ -128,7 +153,7 @@ function SalesDashboard() {
           </span>
           <button
             type="button"
-            onClick={loadRealTimeData}
+            onClick={() => loadRealTimeData()}
             style={{
               padding: "6px 12px",
               borderRadius: "6px",
@@ -142,6 +167,12 @@ function SalesDashboard() {
           </button>
         </div>
       </div>
+
+      {loadError && (
+        <p className="login-error" role="alert">
+          {loadError}
+        </p>
+      )}
 
       {/* Summary KPI Cards */}
       <div

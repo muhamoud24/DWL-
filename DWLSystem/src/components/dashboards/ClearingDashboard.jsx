@@ -7,36 +7,60 @@ function ClearingDashboard() {
   const [statusFilter, setStatusFilter] = useState("ALL"); // ALL | PENDING | CLEARED
   const [draftNotes, setDraftNotes] = useState({});
   const [savedBanner, setSavedBanner] = useState("");
-
-  async function loadShipments() {
-    const rows = await fetchSheetRows("FILE_REGISTER");
-    setShipments([...rows]);
-    const notesMap = {};
-    rows.forEach((r) => {
-      notesMap[r.fileNumber] = r.clearingDocNote || "";
-    });
-    setDraftNotes(notesMap);
-  }
+  const [error, setError] = useState("");
 
   useEffect(() => {
-    loadShipments();
+    let active = true;
+    fetchSheetRows("FILE_REGISTER")
+      .then((rows) => {
+        if (!active) return;
+        setShipments([...rows]);
+        const notesMap = {};
+        rows.forEach((r) => {
+          notesMap[r.fileNumber] = r.clearingDocNote || "";
+        });
+        setDraftNotes(notesMap);
+        setError("");
+      })
+      .catch((loadError) => {
+        if (active) {
+          setError(
+            loadError instanceof Error
+              ? loadError.message
+              : "Could not load clearing dashboard data.",
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   async function handleSaveClearingStatus(fileNumber, clearingStatus) {
-    const updated = await updateSheetRowByKey(
-      "FILE_REGISTER",
-      "fileNumber",
-      fileNumber,
-      {
-        clearingStatus,
-        clearingDocNote: draftNotes[fileNumber] || "",
-        clearingUpdatedAt: new Date().toLocaleDateString(),
-      },
-    );
-    setShipments([...updated]);
-    setSavedBanner(
-      `Updated clearing & documentation status for ${fileNumber}.`,
-    );
+    setError("");
+    setSavedBanner("");
+    try {
+      const updated = await updateSheetRowByKey(
+        "FILE_REGISTER",
+        "fileNumber",
+        fileNumber,
+        {
+          clearingStatus,
+          clearingDocNote: draftNotes[fileNumber] || "",
+          clearingUpdatedAt: new Date().toLocaleDateString(),
+        },
+      );
+      setShipments([...updated]);
+      setSavedBanner(
+        `Updated clearing & documentation status for ${fileNumber}.`,
+      );
+    } catch (updateError) {
+      setError(
+        updateError instanceof Error
+          ? updateError.message
+          : "Could not update clearing documentation status.",
+      );
+    }
   }
 
   const counts = useMemo(() => {
@@ -66,6 +90,12 @@ function ClearingDashboard() {
       <h3 style={{ marginTop: 0, color: "#0f172a" }}>
         Clearing & Border Documentation Status
       </h3>
+
+      {error && (
+        <p className="login-error" role="alert">
+          {error}
+        </p>
+      )}
 
       {savedBanner && (
         <div

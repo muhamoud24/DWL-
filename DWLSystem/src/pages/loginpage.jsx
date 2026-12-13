@@ -3,7 +3,13 @@ import {
   createPasswordVerifier,
   derivePasswordHash,
 } from "../data/authUsers";
-import { bootstrapAdmin, getLoginChallenge, login } from "../services/appApi";
+import {
+  bootstrapAdmin,
+  completeAdminPasswordReset,
+  getLoginChallenge,
+  login,
+  requestAdminPasswordReset,
+} from "../services/appApi";
 
 function LoginPage({ appStatus, onLoginSuccess }) {
   const [name, setName] = useState("");
@@ -12,7 +18,15 @@ function LoginPage({ appStatus, onLoginSuccess }) {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [bootstrapSecret, setBootstrapSecret] = useState("");
   const [error, setError] = useState("");
+  const [recoveryError, setRecoveryError] = useState("");
+  const [recoveryMessage, setRecoveryMessage] = useState("");
+  const [showRecovery, setShowRecovery] = useState(false);
+  const [recoveryStep, setRecoveryStep] = useState("request");
+  const [recoveryCode, setRecoveryCode] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isRecoverySubmitting, setIsRecoverySubmitting] = useState(false);
   const isBootstrap = !appStatus.adminExists;
 
   async function handleSubmit(event) {
@@ -53,6 +67,61 @@ function LoginPage({ appStatus, onLoginSuccess }) {
       );
     } finally {
       setIsSubmitting(false);
+    }
+  }
+
+  async function handleRequestRecoveryCode(event) {
+    event.preventDefault();
+    setRecoveryError("");
+    setRecoveryMessage("");
+    setIsRecoverySubmitting(true);
+    try {
+      await requestAdminPasswordReset(appStatus.googleEmail);
+      setRecoveryStep("verify");
+      setRecoveryMessage(
+        "If this Google account is the registered administrator, a six-digit verification code has been emailed to it. Check your inbox and spam folder.",
+      );
+    } catch (requestError) {
+      setRecoveryError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Could not request a verification code.",
+      );
+    } finally {
+      setIsRecoverySubmitting(false);
+    }
+  }
+
+  async function handleCompleteRecovery(event) {
+    event.preventDefault();
+    setRecoveryError("");
+    setRecoveryMessage("");
+    if (newPassword !== confirmNewPassword) {
+      setRecoveryError("The passwords do not match.");
+      return;
+    }
+    setIsRecoverySubmitting(true);
+    try {
+      const passwordVerifier = await createPasswordVerifier(newPassword);
+      await completeAdminPasswordReset(
+        appStatus.googleEmail,
+        recoveryCode,
+        passwordVerifier,
+      );
+      setShowRecovery(false);
+      setRecoveryStep("request");
+      setRecoveryCode("");
+      setNewPassword("");
+      setConfirmNewPassword("");
+      setRecoveryMessage("Administrator password updated. Sign in with the new password.");
+    } catch (resetError) {
+      setRecoveryError(
+        resetError instanceof Error
+          ? resetError.message
+          : "Could not reset the administrator password.",
+      );
+    } finally {
+      setIsRecoverySubmitting(false);
     }
   }
 
@@ -188,6 +257,107 @@ function LoginPage({ appStatus, onLoginSuccess }) {
                 : "Staff Login"}
           </button>
         </form>
+
+        {!isBootstrap && (
+          <div className="admin-recovery">
+            {!showRecovery ? (
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => {
+                  setShowRecovery(true);
+                  setRecoveryError("");
+                  setRecoveryMessage("");
+                  setRecoveryStep("request");
+                }}
+              >
+                Forgot administrator password?
+              </button>
+            ) : recoveryStep === "request" ? (
+              <form className="login-form" onSubmit={handleRequestRecoveryCode}>
+                <h2>Administrator password recovery</h2>
+                <p className="setup-help">
+                  A verification code is sent to the authorized Google account.
+                  Staff accounts cannot use this recovery flow.
+                </p>
+                {recoveryError && <p className="login-error" role="alert">{recoveryError}</p>}
+                <button className="btn-primary" type="submit" disabled={isRecoverySubmitting}>
+                  {isRecoverySubmitting ? "Sending code..." : "Email verification code"}
+                </button>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => setShowRecovery(false)}
+                >
+                  Cancel
+                </button>
+              </form>
+            ) : (
+              <form className="login-form" onSubmit={handleCompleteRecovery}>
+                <h2>Verify and reset password</h2>
+                {recoveryMessage && <p className="form-success" role="status">{recoveryMessage}</p>}
+                {recoveryError && <p className="login-error" role="alert">{recoveryError}</p>}
+                <div className="field-group">
+                  <label className="field-label" htmlFor="admin-recovery-code">
+                    Six-digit verification code
+                  </label>
+                  <input
+                    id="admin-recovery-code"
+                    className="field-input"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    pattern="[0-9]{6}"
+                    value={recoveryCode}
+                    onChange={(event) => setRecoveryCode(event.target.value)}
+                    required
+                  />
+                </div>
+                <div className="field-group">
+                  <label className="field-label" htmlFor="admin-new-password">New password</label>
+                  <input
+                    id="admin-new-password"
+                    className="field-input"
+                    type="password"
+                    autoComplete="new-password"
+                    minLength={12}
+                    value={newPassword}
+                    onChange={(event) => setNewPassword(event.target.value)}
+                    required
+                  />
+                </div>
+                <div className="field-group">
+                  <label className="field-label" htmlFor="admin-confirm-new-password">
+                    Confirm new password
+                  </label>
+                  <input
+                    id="admin-confirm-new-password"
+                    className="field-input"
+                    type="password"
+                    autoComplete="new-password"
+                    minLength={12}
+                    value={confirmNewPassword}
+                    onChange={(event) => setConfirmNewPassword(event.target.value)}
+                    required
+                  />
+                </div>
+                <button className="btn-primary" type="submit" disabled={isRecoverySubmitting}>
+                  {isRecoverySubmitting ? "Updating password..." : "Reset administrator password"}
+                </button>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => setShowRecovery(false)}
+                >
+                  Cancel
+                </button>
+              </form>
+            )}
+          </div>
+        )}
+        {recoveryMessage && !showRecovery && (
+          <p className="form-success" role="status">{recoveryMessage}</p>
+        )}
       </section>
     </div>
   );

@@ -1,9 +1,24 @@
 import {
   createSampleTestData,
+  addLocalRequisitionCategory,
+  clearLocalDocumentSettings,
+  clearLocalRequisitionCategories,
+  createLocalDocumentationScope,
+  getLocalDocumentTrackingSettings,
+  getLocalRequisitionCategories,
   getLocalTestData,
   getLocalTestDataSummary,
+  insertLocalDocumentMovement,
+  insertLocalShipmentDocument,
   insertLocalTestRow,
+  listLocalDocumentationScopes,
+  listLocalDriveFiles,
+  listLocalDriveFolders,
+  markLocalRequisitionPaid,
+  resolveLocalDocumentationFolder,
+  saveLocalDocumentTrackingSettings,
   saveLocalTestData,
+  syncLocalMissingDocumentLogs,
   updateLocalFinanceDecision,
   updateLocalTestRows,
 } from "./localTestData";
@@ -24,6 +39,7 @@ const EMPTY_TABLES = {
   COSTING: [],
   CRM_CLIENTS: [],
   SHIPMENT_DOCS: [],
+  DOCUMENT_MOVEMENTS: [],
 };
 
 export function isLocalPreviewMode() {
@@ -70,6 +86,12 @@ function invokeLocalTestMethod(method, args) {
       return updateLocalTestRows(args[0], args[1], args[2], args[3]);
     case "updateRequisitionFinanceDecision":
       return updateLocalFinanceDecision(args[0], args[1]);
+    case "markRequisitionPaid":
+      return markLocalRequisitionPaid(args[0]);
+    case "getRequisitionCategories":
+      return getLocalRequisitionCategories();
+    case "addRequisitionCategory":
+      return addLocalRequisitionCategory(args[0]);
     case "lookupByFileKey": {
       const fileKey = String(args[0] || "").trim().toUpperCase();
       const data = getLocalTestData();
@@ -80,11 +102,28 @@ function invokeLocalTestMethod(method, args) {
         costing: data.COSTING.filter((row) => String(row.fileReference || "").toUpperCase() === fileKey),
       };
     }
+    case "listDocumentationScopes":
+      return listLocalDocumentationScopes();
+    case "createDocumentationScope":
+      return createLocalDocumentationScope(args[0]);
+    case "listDriveFolders":
+      return listLocalDriveFolders(args[0]);
+    case "listDriveFiles":
+      return listLocalDriveFiles(args[0]);
+    case "resolveDocumentationFolder":
+      return resolveLocalDocumentationFolder(args[0], args[1], args[2]);
+    case "uploadShipmentDocument":
+      return insertLocalShipmentDocument(args[0]);
+    case "getDocumentTrackingSettings":
+      return getLocalDocumentTrackingSettings();
+    case "saveDocumentTrackingSettings":
+      return saveLocalDocumentTrackingSettings(args[0]);
+    case "recordDocumentMovement":
+      return insertLocalDocumentMovement(args[0]);
+    case "syncMissingDocumentLogs":
+      return syncLocalMissingDocumentLogs(args[0]);
     case "searchDriveItems":
     case "listSpreadsheetTabs":
-    case "listDocumentationScopes":
-    case "listDriveFolders":
-    case "listDriveFiles":
       return [];
     case "getMySigningAssets":
       return { signatureDataUrl: "", stampDataUrl: "" };
@@ -104,6 +143,8 @@ export function resetLocalTestData() {
     throw new Error("Sample data can only be loaded in local test mode.");
   }
   saveLocalTestData(createSampleTestData());
+  clearLocalRequisitionCategories();
+  clearLocalDocumentSettings();
 }
 
 export function clearLocalTestData() {
@@ -116,7 +157,10 @@ export function clearLocalTestData() {
     COSTING: [],
     CRM_CLIENTS: [],
     SHIPMENT_DOCS: [],
+    DOCUMENT_MOVEMENTS: [],
   });
+  clearLocalRequisitionCategories();
+  clearLocalDocumentSettings();
 }
 
 export function getLocalTestSummary() {
@@ -144,12 +188,20 @@ const authenticatedMethods = new Set([
   "updateSheetRowByKey",
   "attachSignedRequisition",
   "updateRequisitionFinanceDecision",
+  "markRequisitionPaid",
   "lookupByFileKey",
+  "getRequisitionCategories",
+  "addRequisitionCategory",
   "listDocumentationScopes",
+  "createDocumentationScope",
   "listDriveFolders",
   "listDriveFiles",
   "resolveDocumentationFolder",
   "uploadShipmentDocument",
+  "getDocumentTrackingSettings",
+  "saveDocumentTrackingSettings",
+  "recordDocumentMovement",
+  "syncMissingDocumentLogs",
   "getMySigningAssets",
   "saveMySigningAsset",
   "removeMySigningAsset",
@@ -199,7 +251,17 @@ function invoke(method, ...args) {
     if (method === "getSigningDocumentInfo") {
       return Promise.resolve({ tabs: [], signedCopy: null });
     }
-    if (["searchDriveItems", "listSpreadsheetTabs", "listDocumentationScopes", "listDriveFolders", "listDriveFiles"].includes(method)) {
+    if (method === "getRequisitionCategories") {
+      return Promise.resolve(getLocalRequisitionCategories());
+    }
+    if (method === "listDocumentationScopes") {
+      return Promise.resolve(listLocalDocumentationScopes());
+    }
+    if (method === "getDocumentTrackingSettings") {
+      return Promise.resolve({ missingAlertDays: 7 });
+    }
+    if (method === "syncMissingDocumentLogs") return Promise.resolve([]);
+    if (["searchDriveItems", "listSpreadsheetTabs", "listDriveFolders", "listDriveFiles"].includes(method)) {
       return Promise.resolve([]);
     }
     if (method === "logout") return Promise.resolve(true);
@@ -344,12 +406,28 @@ export function updateRequisitionFinanceDecision(requisitionNumber, decision) {
   );
 }
 
+export function markRequisitionPaid(requisitionNumber) {
+  return invokeAuthenticated("markRequisitionPaid", requisitionNumber);
+}
+
+export function getRequisitionCategories() {
+  return invokeAuthenticated("getRequisitionCategories");
+}
+
+export function addRequisitionCategory(name) {
+  return invokeAuthenticated("addRequisitionCategory", name);
+}
+
 export function lookupByFileKey(fileKey) {
   return invokeAuthenticated("lookupByFileKey", fileKey);
 }
 
 export function listDocumentationScopes() {
   return invokeAuthenticated("listDocumentationScopes");
+}
+
+export function createDocumentationScope(name) {
+  return invokeAuthenticated("createDocumentationScope", name);
 }
 
 export function listDriveFolders(parentFolderId) {
@@ -366,6 +444,30 @@ export function resolveDocumentationFolder(scope, customerName, fileNo) {
 
 export function uploadShipmentDocument(document) {
   return invokeAuthenticated("uploadShipmentDocument", document);
+}
+
+export function getDocumentTrackingSettings() {
+  return invokeAuthenticated("getDocumentTrackingSettings");
+}
+
+export function saveDocumentTrackingSettings(settings) {
+  return invokeAuthenticated("saveDocumentTrackingSettings", settings);
+}
+
+export function recordDocumentMovement(movement) {
+  return invokeAuthenticated("recordDocumentMovement", movement);
+}
+
+export function syncMissingDocumentLogs(missingEntries) {
+  return invokeAuthenticated("syncMissingDocumentLogs", missingEntries);
+}
+
+export function requestAdminPasswordReset(email) {
+  return invoke("requestAdminPasswordReset", email);
+}
+
+export function completeAdminPasswordReset(email, code, verifier) {
+  return invoke("completeAdminPasswordReset", email, code, verifier);
 }
 
 export function getMySigningAssets() {

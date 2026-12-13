@@ -10,17 +10,32 @@ function OperationsDashboard() {
   const [shipments, setShipments] = useState([]);
   const [docs, setDocs] = useState([]);
   const [docFilter, setDocFilter] = useState("ALL"); // ALL | COMPLETE | INCOMPLETE
+  const [error, setError] = useState("");
 
   useEffect(() => {
-    async function load() {
-      const [fileRows, docRows] = await Promise.all([
-        fetchSheetRows("FILE_REGISTER"),
-        fetchSheetRows("SHIPMENT_DOCS"),
-      ]);
-      setShipments([...fileRows]);
-      setDocs([...docRows]);
-    }
-    load();
+    let active = true;
+    Promise.all([
+      fetchSheetRows("FILE_REGISTER"),
+      fetchSheetRows("SHIPMENT_DOCS"),
+    ])
+      .then(([fileRows, docRows]) => {
+        if (!active) return;
+        setShipments([...fileRows]);
+        setDocs([...docRows]);
+        setError("");
+      })
+      .catch((loadError) => {
+        if (active) {
+          setError(
+            loadError instanceof Error
+              ? loadError.message
+              : "Could not load operations dashboard data.",
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const enrichedShipments = useMemo(() => {
@@ -93,6 +108,12 @@ function OperationsDashboard() {
       <h3 style={{ marginTop: 0, color: "#0f172a" }}>
         Operations Shipments & Document Readiness
       </h3>
+
+      {error && (
+        <p className="login-error" role="alert">
+          {error}
+        </p>
+      )}
 
       {/* KPI Cards */}
       <div

@@ -1,9 +1,23 @@
 const PROPERTY_PREFIX = "DWL_USER_";
 const AUTH_ADMIN_EXISTS = "DWL_ADMIN_EXISTS";
 const STORAGE_CONFIG_KEY = "DWL_STORAGE_CONFIG";
+const REQUISITION_CATEGORIES_KEY = "DWL_REQUISITION_CATEGORIES";
+const DOCUMENT_TRACKING_SETTINGS_KEY = "DWL_DOCUMENT_TRACKING_SETTINGS";
+const ADMIN_RESET_CODE_PREFIX = "DWL_ADMIN_RESET_CODE_";
+const ADMIN_RESET_RATE_PREFIX = "DWL_ADMIN_RESET_RATE_";
 const SESSION_TTL_SECONDS = 21600;
 const DEFAULT_HEADER_ROW = 1;
 const DOCUMENT_MAX_BYTES = 10 * 1024 * 1024;
+const MAX_REQUISITION_CATEGORIES = 50;
+const DEFAULT_REQUISITION_CATEGORIES = [
+  "INSURANCE",
+  "TRANSPORT",
+  "CUSTOMS / BORDER",
+  "PORT CHARGES",
+  "HANDLING",
+  "OFFICE / ADMIN",
+  "OTHER",
+];
 const SIGNATURE_IMAGE_MAX_BYTES = 2 * 1024 * 1024;
 const EMPTY_SIGNING_IMAGE_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/U3sAAAAASUVORK5CYII=";
 const DUMMY_SALT = "MDEyMzQ1Njc4OWFiY2RlZg==";
@@ -15,11 +29,12 @@ const SIGNATURE_DEPARTMENTS = {
 };
 
 const TABLE_DEPARTMENTS = {
-  FILE_REGISTER: ["Operations", "Sales", "Clearing"],
+  FILE_REGISTER: ["Operations", "Sales", "Finance", "Clearing"],
   REQUISITION: ["Operations", "Finance"],
   COSTING: ["Operations", "Finance"],
   CRM_CLIENTS: ["Operations", "Sales", "Finance"],
   SHIPMENT_DOCS: ["Operations", "Sales", "Finance", "Clearing"],
+  DOCUMENT_MOVEMENTS: ["Operations"],
 };
 
 const DEFAULT_HEADERS = {
@@ -30,16 +45,19 @@ const DEFAULT_HEADERS = {
     "CARGO (RWF)", "CARGO (AED)", "CARGO (EUR)", "CARGO (TSH)", "CARGO (QAR)",
   ],
   REQUISITION: [
-    "DATE", "REF NO", "DEPARTMENT", "CATEGORY", "FILE NO", "BL/AWB",
-    "CONTAINER NO", "TRUCK NO", "DESCRIPTION/SERVICE", "QTY",
+    "DATE", "REF NO", "DEPARTMENT", "CATEGORY", "FILE NO", "CLIENT",
+    "BL/AWB", "CONTAINER NO", "TRUCK NO", "DESCRIPTION/SERVICE", "QTY",
     "AMOUNT/USD", "AMOUNT/RWF", "MOMO CODE", "APPROVAL STATUS",
+    "PAYMENT STATUS", "PAID AT", "PAID BY",
   ],
   COSTING: [
     "CUSTOMER", "SALES CONTACT", "DATE", "GENERAL SERVICE", "FILE REFERENCE",
     "BL NO/REF", "CONTAINER NOs", "COST(SERVICE)", "SUPPLIER",
+    "PLANNED COSTS (USD)", "PLANNED COSTS (RWF)",
     "ACTUAL COSTS (USD)", "ACTUAL COSTS (RWF)", "VAT AMOUNT", "INVOICE NO",
     "REFUND (USD)", "REFUND (RWF)", "INCOME (USD)", "INCOME (RWF)",
-    "VAT AMOUNT (USD)", "VAT AMOUNT (RWF)", "PROFIT",
+    "VAT AMOUNT (USD)", "VAT AMOUNT (RWF)", "PROFIT", "REQUISITION REF",
+    "COST STATUS",
   ],
   CRM_CLIENTS: [
     "CLIENT CODE", "COMPANY / CLIENT NAME", "CONTACT PERSON", "PHONE", "EMAIL",
@@ -48,8 +66,13 @@ const DEFAULT_HEADERS = {
   ],
   SHIPMENT_DOCS: [
     "DOC ID", "DRIVE FILE ID", "SCOPE", "CUSTOMER NAME", "FILE NO",
-    "DOCUMENT TYPE", "FILE NAME", "MIME TYPE", "FOLDER PATH", "UPLOADED BY",
-    "UPDATED AT",
+    "DOCUMENT TYPE", "FILE NAME", "MIME TYPE", "RECEIVED DATE", "FOLDER PATH",
+    "UPLOADED BY", "UPDATED AT",
+  ],
+  DOCUMENT_MOVEMENTS: [
+    "MOVEMENT ID", "DOC ID", "DRIVE FILE ID", "FILE NO", "CLIENT",
+    "DOCUMENT TYPE", "MOVEMENT", "MOVEMENT DATE", "NOTES", "RECORDED BY",
+    "RECORDED AT",
   ],
 };
 
@@ -59,6 +82,7 @@ const REQUIRED_KEYS = {
   COSTING: ["fileReference"],
   CRM_CLIENTS: ["clientCode", "companyName"],
   SHIPMENT_DOCS: ["docId", "driveFileId"],
+  DOCUMENT_MOVEMENTS: ["movementId", "docId"],
 };
 
 const REQUIRED_TABLE_FIELDS = {
@@ -68,18 +92,20 @@ const REQUIRED_TABLE_FIELDS = {
     "clearingAgency", "grossWeight", "USD", "RWF", "AED", "EUR", "TSH", "QAR",
   ],
   REQUISITION: [
-    "date", "requisitionNumber", "department", "category", "fileNo", "awb",
+    "date", "requisitionNumber", "department", "category", "fileNo", "client", "awb",
     "container", "truck", "description", "quantity", "amountUsd", "amountRwf",
     "momoCode", "approvalStatus", "approvalNote", "approvalBy", "approvalAt",
+    "paymentStatus", "paidAt", "paidBy",
     "signedCopyName", "signedCopyId", "signedCopyLink", "signedCopyMimeType",
     "signedUploadedBy", "signedUploadedAt", "financeDocName", "financeDocId",
     "financeDocLink", "financeDocMimeType",
   ],
   COSTING: [
     "customer", "salesContact", "date", "generalService", "fileReference",
-    "blNoRef", "containerNos", "costService", "supplier", "actualCostUsd",
-    "actualCostRwf", "costVatAmount", "invoiceNo", "refundUsd", "refundRwf",
-    "incomeUsd", "incomeRwf", "incomeVatUsd", "incomeVatRwf", "profit",
+    "blNoRef", "containerNos", "costService", "supplier", "plannedCostUsd",
+    "plannedCostRwf", "actualCostUsd", "actualCostRwf", "costVatAmount",
+    "invoiceNo", "refundUsd", "refundRwf", "incomeUsd", "incomeRwf",
+    "incomeVatUsd", "incomeVatRwf", "profit", "requisitionNumber", "costStatus",
   ],
   CRM_CLIENTS: [
     "clientCode", "companyName", "contactPerson", "phone", "email", "tinNumber",
@@ -88,7 +114,11 @@ const REQUIRED_TABLE_FIELDS = {
   ],
   SHIPMENT_DOCS: [
     "docId", "driveFileId", "scope", "customerName", "fileNo", "docType",
-    "fileName", "mimeType", "folderPath", "uploadedBy", "updatedAt",
+    "fileName", "mimeType", "dateReceived", "folderPath", "uploadedBy", "updatedAt",
+  ],
+  DOCUMENT_MOVEMENTS: [
+    "movementId", "docId", "driveFileId", "fileNo", "customerName", "docType",
+    "movement", "movementDate", "notes", "recordedBy", "recordedAt",
   ],
 };
 
@@ -116,6 +146,12 @@ const FIELD_LABELS = {
   financeDocLink: "FINANCE DOC LINK",
   financeDocMimeType: "FINANCE DOC MIME TYPE",
   fileReference: "FILE REFERENCE",
+  plannedCostUsd: "PLANNED COSTS (USD)",
+  plannedCostRwf: "PLANNED COSTS (RWF)",
+  costStatus: "COST STATUS",
+  paymentStatus: "PAYMENT STATUS",
+  paidAt: "PAID AT",
+  paidBy: "PAID BY",
   customer: "CUSTOMER",
   blNoRef: "BL NO/REF",
   containerNos: "CONTAINER NOs",
@@ -130,6 +166,12 @@ const FIELD_LABELS = {
   folderPath: "FOLDER PATH",
   uploadedBy: "UPLOADED BY",
   updatedAt: "UPDATED AT",
+  dateReceived: "RECEIVED DATE",
+  movementId: "MOVEMENT ID",
+  movementDate: "MOVEMENT DATE",
+  movement: "MOVEMENT",
+  recordedBy: "RECORDED BY",
+  recordedAt: "RECORDED AT",
 };
 
 const HEADER_ALIASES = {
@@ -151,6 +193,9 @@ const HEADER_ALIASES = {
     refno: "requisitionNumber",
     refnorequisitionno: "requisitionNumber",
     requisitionno: "requisitionNumber",
+    clientname: "client",
+    companyname: "client",
+    client: "client",
     filenumber: "fileNo",
     bl: "awb",
     blawb: "awb",
@@ -162,6 +207,9 @@ const HEADER_ALIASES = {
     approvalnote: "approvalNote",
     approvalby: "approvalBy",
     approvalat: "approvalAt",
+    paymentstatus: "paymentStatus",
+    paidat: "paidAt",
+    paidby: "paidBy",
     signedcopyname: "signedCopyName",
     signedcopyid: "signedCopyId",
     signedcopylink: "signedCopyLink",
@@ -180,7 +228,6 @@ const HEADER_ALIASES = {
     actualcostusd: "actualCostUsd",
     actualcostsusd: "actualCostUsd",
     actualcostsrwf: "actualCostRwf",
-    actualcostsrwf: "actualCostRwf",
     vatamount: "costVatAmount",
     vatamountusd: "incomeVatUsd",
     vatamountrwf: "incomeVatRwf",
@@ -190,6 +237,13 @@ const HEADER_ALIASES = {
     incomerwf: "incomeRwf",
     incomevatusd: "incomeVatUsd",
     incomevatrwf: "incomeVatRwf",
+    plannedcostusd: "plannedCostUsd",
+    plannedcostsusd: "plannedCostUsd",
+    plannedcostrwf: "plannedCostRwf",
+    plannedcostsrwf: "plannedCostRwf",
+    requisitionref: "requisitionNumber",
+    requisitionnumber: "requisitionNumber",
+    coststatus: "costStatus",
   },
   CRM_CLIENTS: {
     companyname: "companyName",
@@ -217,6 +271,25 @@ const HEADER_ALIASES = {
     folderpath: "folderPath",
     uploadedby: "uploadedBy",
     updatedat: "updatedAt",
+    receiveddate: "dateReceived",
+    datereceived: "dateReceived",
+  },
+  DOCUMENT_MOVEMENTS: {
+    movementid: "movementId",
+    docid: "docId",
+    drivefileid: "driveFileId",
+    fileno: "fileNo",
+    filenumber: "fileNo",
+    client: "customerName",
+    customer: "customerName",
+    customername: "customerName",
+    doctype: "docType",
+    documenttype: "docType",
+    movement: "movement",
+    movementdate: "movementDate",
+    notes: "notes",
+    recordedby: "recordedBy",
+    recordedat: "recordedAt",
   },
 };
 
@@ -224,6 +297,10 @@ function doGet() {
   return HtmlService.createHtmlOutputFromFile("Index")
     .setTitle("DIAMOND Worldwide Logistics")
     .addMetaTag("viewport", "width=device-width, initial-scale=1");
+}
+
+function getAppBundle() {
+  return DWL_APP_BUNDLE;
 }
 
 function assertUniqueFileNumber_(fileNumber) {
@@ -242,6 +319,51 @@ function getAppStatus() {
     adminExists: PropertiesService.getScriptProperties().getProperty(AUTH_ADMIN_EXISTS) === "true",
     configured: Boolean(getStorageConfig_().rootFolderId),
   };
+}
+
+function getRequisitionCategories(token) {
+  requireSession_(token);
+  const raw = PropertiesService.getScriptProperties().getProperty(REQUISITION_CATEGORIES_KEY);
+  let custom = [];
+  if (raw) {
+    custom = JSON.parse(raw);
+    if (!Array.isArray(custom) || custom.some(function (value) { return typeof value !== "string"; })) {
+      throw new Error("Saved requisition categories are invalid. Ask an administrator to repair the settings.");
+    }
+  }
+  return DEFAULT_REQUISITION_CATEGORIES.concat(custom);
+}
+
+function addRequisitionCategory(token, name) {
+  const session = requireSession_(token);
+  if (session.user.role !== "Admin" && session.user.department !== "Operations") {
+    throw new Error("Only Operations or an administrator can save reusable requisition categories.");
+  }
+  const category = String(name || "").trim().replace(/\s+/g, " ").toUpperCase();
+  if (category.length < 2 || category.length > 60 || /[\u0000-\u001f]/.test(category)) {
+    throw new Error("Enter a category name between 2 and 60 characters.");
+  }
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const properties = PropertiesService.getScriptProperties();
+    const raw = properties.getProperty(REQUISITION_CATEGORIES_KEY);
+    const custom = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(custom) || custom.some(function (value) { return typeof value !== "string"; })) {
+      throw new Error("Saved requisition categories are invalid. Ask an administrator to repair the settings.");
+    }
+    const all = DEFAULT_REQUISITION_CATEGORIES.concat(custom);
+    const existing = all.find(function (item) { return item.toUpperCase() === category; });
+    if (existing) return all;
+    if (all.length >= MAX_REQUISITION_CATEGORIES) {
+      throw new Error("The reusable category limit has been reached. Contact an administrator to review the list.");
+    }
+    custom.push(category);
+    properties.setProperty(REQUISITION_CATEGORIES_KEY, JSON.stringify(custom));
+    return DEFAULT_REQUISITION_CATEGORIES.concat(custom);
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function getGoogleEmail_() {
@@ -369,6 +491,115 @@ function login(email, passwordHash) {
   return createSession_(user);
 }
 
+function adminResetKey_(prefix, email) {
+  return prefix + Utilities.base64EncodeWebSafe(String(email || "").toLowerCase()).replace(/=+$/g, "");
+}
+
+function requestAdminPasswordReset(email) {
+  const activeEmail = requireGoogleEmail_();
+  const normalizedEmail = String(email || "").trim().toLowerCase();
+  if (normalizedEmail !== activeEmail) {
+    throw new Error("Use the Google account authorized for this administrator login.");
+  }
+  const admin = readUser_(normalizedEmail);
+  if (!admin || admin.role !== "Admin" || !admin.active) return true;
+
+  const properties = PropertiesService.getScriptProperties();
+  const now = Date.now();
+  const rateKey = adminResetKey_(ADMIN_RESET_RATE_PREFIX, normalizedEmail);
+  const codeKey = adminResetKey_(ADMIN_RESET_CODE_PREFIX, normalizedEmail);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  let codeRecord;
+  try {
+    const previous = properties.getProperty(rateKey);
+    if (previous && now - Number(previous) < 60000) {
+      throw new Error("A verification code was sent recently. Wait one minute before requesting another.");
+    }
+    const code = String(parseInt(Utilities.getUuid().replace(/-/g, "").slice(0, 8), 16) % 1000000)
+      .padStart(6, "0");
+    const nonce = Utilities.getUuid();
+    const digest = Utilities.computeDigest(
+      Utilities.DigestAlgorithm.SHA_256,
+      nonce + ":" + code,
+      Utilities.Charset.UTF_8,
+    );
+    codeRecord = {
+      nonce: nonce,
+      hash: Utilities.base64Encode(digest),
+      expiresAt: now + 10 * 60 * 1000,
+      attempts: 0,
+    };
+    properties.setProperty(codeKey, JSON.stringify(codeRecord));
+    properties.setProperty(rateKey, String(now));
+    codeRecord.code = code;
+  } finally {
+    lock.releaseLock();
+  }
+
+  try {
+    MailApp.sendEmail({
+      to: normalizedEmail,
+      subject: "DIAMOND system administrator password recovery",
+      body: "Your administrator password recovery code is " + codeRecord.code +
+        ". It expires in 10 minutes. If you did not request this, ignore this email.",
+    });
+  } catch (error) {
+    properties.deleteProperty(codeKey);
+    properties.deleteProperty(rateKey);
+    throw new Error("The verification email could not be sent. Check Apps Script mail authorization and try again.");
+  }
+  delete codeRecord.code;
+  return true;
+}
+
+function completeAdminPasswordReset(email, code, verifier) {
+  const normalizedEmail = String(email || "").trim().toLowerCase();
+  if (normalizedEmail !== requireGoogleEmail_()) {
+    throw new Error("Use the Google account authorized for this administrator login.");
+  }
+  validateVerifier_(verifier);
+  const normalizedCode = String(code || "").trim();
+  if (!/^\d{6}$/.test(normalizedCode)) throw new Error("Enter the six-digit verification code.");
+  const admin = readUser_(normalizedEmail);
+  if (!admin || admin.role !== "Admin" || !admin.active) {
+    throw new Error("The administrator recovery request is invalid or expired.");
+  }
+
+  const properties = PropertiesService.getScriptProperties();
+  const codeKey = adminResetKey_(ADMIN_RESET_CODE_PREFIX, normalizedEmail);
+  const rateKey = adminResetKey_(ADMIN_RESET_RATE_PREFIX, normalizedEmail);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const raw = properties.getProperty(codeKey);
+    const record = raw ? JSON.parse(raw) : null;
+    if (!record || record.expiresAt < Date.now() || record.attempts >= 5) {
+      properties.deleteProperty(codeKey);
+      throw new Error("The administrator recovery code is invalid or expired. Request a new code.");
+    }
+    const digest = Utilities.computeDigest(
+      Utilities.DigestAlgorithm.SHA_256,
+      record.nonce + ":" + normalizedCode,
+      Utilities.Charset.UTF_8,
+    );
+    if (!constantTimeEquals_(record.hash, Utilities.base64Encode(digest))) {
+      record.attempts += 1;
+      if (record.attempts >= 5) properties.deleteProperty(codeKey);
+      else properties.setProperty(codeKey, JSON.stringify(record));
+      throw new Error("The verification code is incorrect or expired.");
+    }
+    admin.salt = verifier.salt;
+    admin.passwordHash = verifier.passwordHash;
+    writeUser_(admin);
+    properties.deleteProperty(codeKey);
+    properties.deleteProperty(rateKey);
+    return true;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function bootstrapAdmin(payload) {
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
@@ -401,6 +632,7 @@ function bootstrapAdmin(payload) {
     if (!user.name) throw new Error("Administrator name is required.");
     writeUser_(user);
     properties.setProperty(AUTH_ADMIN_EXISTS, "true");
+    properties.setProperty("DWL_ADMIN_EMAIL", activeEmail);
     properties.deleteProperty("BOOTSTRAP_ADMIN_SECRET");
     return createSession_(user);
   } finally {
@@ -550,11 +782,23 @@ function saveStorageConfiguration(token, configuration) {
   }
 
   const tables = configuration.tables || {};
+  const mappedTabs = {};
   Object.keys(DEFAULT_HEADERS).forEach(function (tableKey) {
     const mapping = tables[tableKey];
     if (!mapping || !mapping.spreadsheetId || !mapping.tabName) {
       throw new Error("Select a spreadsheet and tab for " + tableKey + ".");
     }
+    const mappedTabKey = mapping.spreadsheetId + "|" + mapping.tabName;
+    if (mappedTabs[mappedTabKey]) {
+      throw new Error(
+        "The " + tableKey + " table cannot share a tab with " + mappedTabs[mappedTabKey] +
+        ". Choose a separate sheet tab for each logical table.",
+      );
+    }
+    mappedTabs[mappedTabKey] = tableKey;
+  });
+  Object.keys(DEFAULT_HEADERS).forEach(function (tableKey) {
+    const mapping = tables[tableKey];
     const spreadsheet = SpreadsheetApp.openById(mapping.spreadsheetId);
     if (!isWithinRoot_(mapping.spreadsheetId, root.id)) {
       throw new Error("The " + tableKey + " spreadsheet must be inside the selected company Drive root.");
@@ -627,18 +871,19 @@ function fieldForHeader_(tableKey, header) {
       "clearingDocNote", "clearingUpdatedAt",
     ],
     REQUISITION: [
-      "date", "requisitionNumber", "department", "category", "fileNo", "awb", "container",
-      "truck", "description", "quantity", "amountUsd", "amountRwf", "momoCode",
-      "approvalStatus", "approvalNote", "approvalBy", "approvalAt", "signedCopyName",
-      "signedCopyId", "signedCopyLink", "signedCopyMimeType", "signedUploadedBy",
-      "signedUploadedAt", "financeDocName", "financeDocId", "financeDocLink",
-      "financeDocMimeType",
+      "date", "requisitionNumber", "department", "category", "fileNo", "client", "awb",
+      "container", "truck", "description", "quantity", "amountUsd", "amountRwf",
+      "momoCode", "approvalStatus", "approvalNote", "approvalBy", "approvalAt",
+      "paymentStatus", "paidAt", "paidBy", "signedCopyName", "signedCopyId",
+      "signedCopyLink", "signedCopyMimeType", "signedUploadedBy", "signedUploadedAt",
+      "financeDocName", "financeDocId", "financeDocLink", "financeDocMimeType",
     ],
     COSTING: [
       "customer", "salesContact", "date", "generalService", "fileReference", "blNoRef",
-      "containerNos", "costService", "supplier", "actualCostUsd", "actualCostRwf",
-      "costVatAmount", "invoiceNo", "refundUsd", "refundRwf", "incomeUsd", "incomeRwf",
-      "incomeVatUsd", "incomeVatRwf", "profit",
+      "containerNos", "costService", "supplier", "plannedCostUsd", "plannedCostRwf",
+      "actualCostUsd", "actualCostRwf", "costVatAmount", "invoiceNo", "refundUsd",
+      "refundRwf", "incomeUsd", "incomeRwf", "incomeVatUsd", "incomeVatRwf", "profit",
+      "requisitionNumber", "costStatus",
     ],
     CRM_CLIENTS: [
       "clientCode", "companyName", "contactPerson", "phone", "email", "tinNumber",
@@ -647,7 +892,11 @@ function fieldForHeader_(tableKey, header) {
     ],
     SHIPMENT_DOCS: [
       "docId", "driveFileId", "scope", "customerName", "fileNo", "docType", "fileName",
-      "mimeType", "folderPath", "uploadedBy", "updatedAt",
+      "mimeType", "dateReceived", "folderPath", "uploadedBy", "updatedAt",
+    ],
+    DOCUMENT_MOVEMENTS: [
+      "movementId", "docId", "driveFileId", "fileNo", "customerName", "docType",
+      "movement", "movementDate", "notes", "recordedBy", "recordedAt",
     ],
   };
   if (tableKeys.indexOf(tableKey) < 0) return "";
@@ -666,17 +915,32 @@ function readTable_(tableKey) {
   const context = openTable_(tableKey);
   const lastRow = context.sheet.getLastRow();
   if (lastRow <= context.headerRow) return [];
-  const values = context.sheet.getRange(
+  const range = context.sheet.getRange(
     context.headerRow + 1,
     1,
     lastRow - context.headerRow,
     context.headers.length,
-  ).getDisplayValues();
+  );
+  const values = range.getDisplayValues();
+  const rawValues = range.getValues();
   return values.map(function (row, index) {
     const record = { rowId: tableKey + "_" + (context.headerRow + index + 1) };
     row.forEach(function (value, columnIndex) {
       const field = fieldForHeader_(tableKey, context.headers[columnIndex]);
-      if (field) record[field] = value;
+      const rawValue = rawValues[index][columnIndex];
+      if (
+        field &&
+        ["date", "dateReceived", "movementDate"].indexOf(field) >= 0 &&
+        rawValue instanceof Date
+      ) {
+        record[field] = Utilities.formatDate(
+          rawValue,
+          Session.getScriptTimeZone(),
+          "yyyy-MM-dd",
+        );
+      } else if (field) {
+        record[field] = value;
+      }
     });
     record._sheetRow = context.headerRow + index + 1;
     return record;
@@ -719,7 +983,11 @@ function fetchAllTables(token) {
   const user = requireSession_(token).user;
   const result = {};
   Object.keys(DEFAULT_HEADERS).forEach(function (tableKey) {
-    result[tableKey] = canAccessTable_(user, tableKey) ? readTable_(tableKey) : [];
+    if (tableKey === "DOCUMENT_MOVEMENTS") {
+      result[tableKey] = [];
+    } else {
+      result[tableKey] = canAccessTable_(user, tableKey) ? readTable_(tableKey) : [];
+    }
   });
   return result;
 }
@@ -734,11 +1002,26 @@ function appendCanonicalRow_(tableKey, record) {
   const context = openTable_(tableKey);
   const row = context.headers.map(function (header) {
     const key = fieldForHeader_(tableKey, header);
-    return key ? record[key] || "" : "";
+    return key && record[key] !== undefined && record[key] !== null ? record[key] : "";
   });
   context.sheet.appendRow(row);
   SpreadsheetApp.flush();
   return record;
+}
+
+function appendCanonicalRows_(tableKey, records) {
+  if (!records.length) return records;
+  const context = openTable_(tableKey);
+  const values = records.map(function (record) {
+    return context.headers.map(function (header) {
+      const key = fieldForHeader_(tableKey, header);
+      return key && record[key] !== undefined && record[key] !== null ? record[key] : "";
+    });
+  });
+  const firstRow = context.sheet.getLastRow() + 1;
+  context.sheet.getRange(firstRow, 1, values.length, context.headers.length).setValues(values);
+  SpreadsheetApp.flush();
+  return records;
 }
 
 function registerRecordForFile_(fileNo) {
@@ -753,6 +1036,7 @@ function applyRegisterFields_(tableKey, record, register) {
   const linked = Object.assign({}, record);
   if (tableKey === "REQUISITION") {
     linked.fileNo = register.fileNumber;
+    linked.client = register.client || linked.client;
     linked.awb = register.bookingAwb || linked.awb;
     linked.container = register.container || linked.container;
   } else if (tableKey === "COSTING") {
@@ -785,10 +1069,31 @@ function insertSheetRow(token, tableKey, formData) {
       lock.releaseLock();
     }
   } else if (tableKey === "REQUISITION") {
-    record.amountUsd = formData.reqCurrency === "USD" ? formData.reqAmount || "" : "";
-    record.amountRwf = formData.reqCurrency === "RWF" ? formData.reqAmount || "" : "";
-    record.approvalStatus = "PENDING";
-    record = applyRegisterFields_(tableKey, record, registerRecordForFile_(formData.fileNo));
+    const lock = LockService.getScriptLock();
+    lock.waitLock(10000);
+    try {
+      const requisitionNumber = String(formData.requisitionNumber || "").trim();
+      record.requisitionNumber = requisitionNumber || (
+        "REQ-" + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyyMMdd") +
+        "-" + Utilities.getUuid().slice(0, 6).toUpperCase()
+      );
+      assertUniqueRequisitionNumber_(record.requisitionNumber);
+      const register = registerRecordForFile_(formData.fileNo);
+      if (!register) throw new Error("Choose a File No that exists in the File Register.");
+      record.category = String(formData.category || "").trim().replace(/\s+/g, " ").toUpperCase();
+      if (record.category.length < 2 || record.category.length > 60 || /[\u0000-\u001f]/.test(record.category)) {
+        throw new Error("Enter a category name between 2 and 60 characters.");
+      }
+      record.amountUsd = formData.reqCurrency === "USD" ? formData.reqAmount || "" : "";
+      record.amountRwf = formData.reqCurrency === "RWF" ? formData.reqAmount || "" : "";
+      record.approvalStatus = "PENDING";
+      record.paymentStatus = "UNPAID";
+      record = applyRegisterFields_(tableKey, record, register);
+      appendCanonicalRow_(tableKey, record);
+      return record;
+    } finally {
+      lock.releaseLock();
+    }
   } else if (tableKey === "COSTING") {
     record.actualCostUsd = formData.actualCostCurrency === "USD" ? formData.actualCostAmount || "" : "";
     record.actualCostRwf = formData.actualCostCurrency === "RWF" ? formData.actualCostAmount || "" : "";
@@ -851,6 +1156,7 @@ function syncRegisterToRelatedTables_(registerRow) {
   requisitions.forEach(function (row) {
     updateCells_("REQUISITION", row._sheetRow, {
       fileNo: fileNo,
+      client: registerRow.client || "",
       awb: registerRow.bookingAwb || "",
       container: registerRow.container || "",
     });
@@ -970,15 +1276,23 @@ function listChildren_(parentId, mimeType) {
   requireWithinRoot_(parentId);
   const q = "'" + escapeDriveQuery_(parentId) + "' in parents and trashed = false" +
     (mimeType ? " and mimeType = '" + mimeType + "'" : "");
-  const response = Drive.Files.list({
-    q: q,
-    fields: "files(id,name,mimeType,parents,webViewLink,modifiedTime,appProperties)",
-    pageSize: 100,
-    orderBy: "name",
-    includeItemsFromAllDrives: true,
-    supportsAllDrives: true,
-  });
-  return (response.files || []).map(function (file) {
+  const files = [];
+  let pageToken = "";
+  do {
+    const options = {
+      q: q,
+      fields: "nextPageToken,files(id,name,mimeType,parents,webViewLink,modifiedTime,appProperties)",
+      pageSize: 100,
+      orderBy: "name",
+      includeItemsFromAllDrives: true,
+      supportsAllDrives: true,
+    };
+    if (pageToken) options.pageToken = pageToken;
+    const response = Drive.Files.list(options);
+    files.push.apply(files, response.files || []);
+    pageToken = response.nextPageToken || "";
+  } while (pageToken);
+  return files.map(function (file) {
     return {
       id: file.id,
       name: file.name,
@@ -996,6 +1310,42 @@ function listChildren_(parentId, mimeType) {
 function listDocumentationScopes(token) {
   requireSession_(token);
   return listChildren_(getConfiguredRoot_(), "application/vnd.google-apps.folder");
+}
+
+function createDocumentationScope(token, name) {
+  const session = requireSession_(token);
+  if (session.user.role !== "Admin" && session.user.department !== "Operations") {
+    throw new Error("Only Operations or an administrator can create a documentation scope.");
+  }
+  const scopeName = String(name || "").trim().replace(/\s+/g, " ");
+  if (scopeName.length < 2 || scopeName.length > 60 || /[\\/:*?"<>|\u0000-\u001f]/.test(scopeName)) {
+    throw new Error("Enter a scope name between 2 and 60 characters without file-path characters.");
+  }
+  const rootId = getConfiguredRoot_();
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const existing = listChildren_(rootId, "application/vnd.google-apps.folder")
+      .find(function (folder) { return folder.name.toLowerCase() === scopeName.toLowerCase(); });
+    if (existing) return existing;
+    const created = Drive.Files.create({
+      name: scopeName,
+      mimeType: "application/vnd.google-apps.folder",
+      parents: [rootId],
+    }, null, {
+      supportsAllDrives: true,
+      fields: "id,name,mimeType,webViewLink",
+    });
+    return {
+      id: created.id,
+      name: created.name,
+      mimeType: created.mimeType,
+      webViewLink: created.webViewLink || "",
+      modifiedTime: "",
+    };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function listDriveFolders(token, parentFolderId) {
@@ -1483,6 +1833,13 @@ function decodeFile_(dataUrl, fileName, mimeType) {
   return Utilities.newBlob(bytes, actualMime, fileName);
 }
 
+function isValidIsoDate_(value) {
+  const date = String(value || "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+  const parsed = new Date(date + "T00:00:00Z");
+  return !isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
+}
+
 function upsertDocumentRecord_(record, existingDocId) {
   const rows = readTable_("SHIPMENT_DOCS");
   if (existingDocId) {
@@ -1506,9 +1863,12 @@ function uploadShipmentDocument(token, document) {
   const fileNo = String(document.fileNo || "").trim();
   const docType = String(document.docType || "").trim();
   const fileName = String(document.fileName || "").trim();
+  const dateReceived = String(document.dateReceived || "").trim() ||
+    new Date().toISOString().slice(0, 10);
   if (!scope || !customerName || !fileNo || !docType || !fileName) {
     throw new Error("Scope, client, file number, document type, and file name are required.");
   }
+  if (!isValidIsoDate_(dateReceived)) throw new Error("Enter a valid document receipt date.");
   const destination = resolveShipmentFolder_(scope, customerName, fileNo);
   const blob = decodeFile_(document.base64Data, fileName, document.mimeType);
   let driveFile;
@@ -1543,12 +1903,183 @@ function uploadShipmentDocument(token, document) {
     docType: docType,
     fileName: driveFile.name,
     mimeType: driveFile.mimeType || document.mimeType,
+    dateReceived: dateReceived,
     folderPath: destination.path,
     uploadedBy: user.email,
     updatedAt: driveFile.modifiedTime || new Date().toISOString(),
   };
   upsertDocumentRecord_(record, existingId);
   return listDriveFiles(token, destination.id);
+}
+
+function getDocumentTrackingSettings(token) {
+  requireSession_(token);
+  const raw = PropertiesService.getScriptProperties().getProperty(DOCUMENT_TRACKING_SETTINGS_KEY);
+  if (!raw) return { missingAlertDays: 7 };
+  const settings = JSON.parse(raw);
+  const days = Number(settings.missingAlertDays);
+  if (!Number.isInteger(days) || days < 1 || days > 365) {
+    throw new Error("Document tracking settings are invalid. Ask an administrator to review them.");
+  }
+  return { missingAlertDays: days };
+}
+
+function saveDocumentTrackingSettings(token, settings) {
+  const session = requireSession_(token);
+  if (session.user.role !== "Admin" && session.user.department !== "Operations") {
+    throw new Error("Only Operations or an administrator can change document tracking settings.");
+  }
+  const days = Number(settings && settings.missingAlertDays);
+  if (!Number.isInteger(days) || days < 1 || days > 365) {
+    throw new Error("Choose an alert age from 1 to 365 days.");
+  }
+  const saved = { missingAlertDays: days };
+  PropertiesService.getScriptProperties().setProperty(
+    DOCUMENT_TRACKING_SETTINGS_KEY,
+    JSON.stringify(saved),
+  );
+  return saved;
+}
+
+function recordDocumentMovement(token, payload) {
+  const session = requireSession_(token);
+  if (session.user.role !== "Admin" && session.user.department !== "Operations") {
+    throw new Error("Only Operations or an administrator can record document movements.");
+  }
+  const input = payload || {};
+  const docId = String(input.docId || "").trim();
+  const movement = String(input.movement || "").trim().toUpperCase();
+  const movementDate = String(input.movementDate || "").trim();
+  if (!docId || !["ISSUED", "RETURNED"].includes(movement)) {
+    throw new Error("Choose a document and select Issued or Returned.");
+  }
+  if (!isValidIsoDate_(movementDate)) {
+    throw new Error("Enter a valid movement date.");
+  }
+  const document = readTable_("SHIPMENT_DOCS").find(function (row) {
+    return String(row.docId || "").trim() === docId;
+  });
+  if (!document) throw new Error("The selected document is not in the document index.");
+  const previous = readTable_("DOCUMENT_MOVEMENTS")
+    .filter(function (row) { return String(row.docId || "").trim() === docId; })
+    .sort(function (left, right) {
+      return String(right.recordedAt || "").localeCompare(String(left.recordedAt || ""));
+    })[0];
+  if (previous && String(previous.movement || "").toUpperCase() === movement) {
+    throw new Error("This document is already marked as " + movement.toLowerCase() + ".");
+  }
+  const record = {
+    movementId: Utilities.getUuid(),
+    docId: document.docId,
+    driveFileId: document.driveFileId,
+    fileNo: document.fileNo,
+    customerName: document.customerName,
+    docType: document.docType,
+    movement: movement,
+    movementDate: movementDate,
+    notes: String(input.notes || "").trim().slice(0, 500),
+    recordedBy: session.user.email,
+    recordedAt: new Date().toISOString(),
+  };
+  appendCanonicalRow_("DOCUMENT_MOVEMENTS", record);
+  return readTable_("DOCUMENT_MOVEMENTS");
+}
+
+function missingDocumentKey_(fileNo, docType) {
+  return "MISSING|" + String(fileNo || "").trim().toUpperCase() +
+    "|" + String(docType || "").trim().toLowerCase();
+}
+
+function syncMissingDocumentLogs(token, missingEntries) {
+  const session = requireSession_(token);
+  if (session.user.role !== "Admin" && session.user.department !== "Operations") {
+    throw new Error("Only Operations or an administrator can synchronize missing-document logs.");
+  }
+  if (!Array.isArray(missingEntries) || missingEntries.length > 10000) {
+    throw new Error("The missing-document list is invalid or too large.");
+  }
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const registerRows = readTable_("FILE_REGISTER");
+    const documents = readTable_("SHIPMENT_DOCS");
+    const events = readTable_("DOCUMENT_MOVEMENTS");
+    const recordsToAppend = [];
+    const liveMissing = new Map();
+    missingEntries.forEach(function (entry) {
+      const fileNo = String(entry && entry.fileNo || "").trim();
+      const docType = String(entry && entry.docType || "").trim();
+      if (!fileNo || !docType) throw new Error("Each missing-document entry needs a File No and document name.");
+      const register = registerRows.find(function (row) {
+        return String(row.fileNumber || "").trim().toUpperCase() === fileNo.toUpperCase();
+      });
+      if (!register) throw new Error("File No '" + fileNo + "' was not found in the File Register.");
+      const indexed = documents.some(function (row) {
+        return String(row.fileNo || "").trim().toUpperCase() === fileNo.toUpperCase() &&
+          String(row.docType || "").trim().toLowerCase() === docType.toLowerCase();
+      });
+      if (!indexed) {
+        const docId = missingDocumentKey_(fileNo, docType);
+        liveMissing.set(docId, { fileNo: fileNo, docType: docType, register: register });
+      }
+    });
+
+    const latestByDoc = new Map();
+    events.slice().sort(function (left, right) {
+      return String(left.recordedAt || "").localeCompare(String(right.recordedAt || ""));
+    }).forEach(function (event) {
+      latestByDoc.set(event.docId, event);
+    });
+
+    liveMissing.forEach(function (entry, docId) {
+      const latest = latestByDoc.get(docId);
+      if (latest && latest.movement === "MISSING") return;
+      const record = {
+        movementId: Utilities.getUuid(),
+        docId: docId,
+        driveFileId: "",
+        fileNo: entry.fileNo,
+        customerName: entry.register.client || "",
+        docType: entry.docType,
+        movement: "MISSING",
+        movementDate: new Date().toISOString().slice(0, 10),
+        notes: "Auto-logged: required document is not indexed.",
+        recordedBy: session.user.email,
+        recordedAt: new Date().toISOString(),
+      };
+      recordsToAppend.push(record);
+      latestByDoc.set(docId, record);
+    });
+
+    latestByDoc.forEach(function (latest, docId) {
+      if (latest.movement !== "MISSING" || liveMissing.has(docId)) return;
+      const indexed = documents.some(function (row) {
+        return String(row.fileNo || "").trim().toUpperCase() ===
+            String(latest.fileNo || "").trim().toUpperCase() &&
+          String(row.docType || "").trim().toLowerCase() ===
+            String(latest.docType || "").trim().toLowerCase();
+      });
+      if (!indexed) return;
+      const record = {
+        movementId: Utilities.getUuid(),
+        docId: docId,
+        driveFileId: "",
+        fileNo: latest.fileNo || "",
+        customerName: latest.customerName || "",
+        docType: latest.docType || "",
+        movement: "RECEIVED",
+        movementDate: new Date().toISOString().slice(0, 10),
+        notes: "Auto-closed: required document is now indexed.",
+        recordedBy: session.user.email,
+        recordedAt: new Date().toISOString(),
+      };
+      recordsToAppend.push(record);
+    });
+    appendCanonicalRows_("DOCUMENT_MOVEMENTS", recordsToAppend);
+    return readTable_("DOCUMENT_MOVEMENTS");
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function getShipmentContext_(fileNo) {
@@ -1577,6 +2108,7 @@ function uploadApprovalAttachment_(fileData, fileName, fileNo, typeName, userEma
     docType: typeName,
     fileName: created.name,
     mimeType: created.mimeType || "application/pdf",
+    dateReceived: new Date().toISOString().slice(0, 10),
     folderPath: destination.path,
     uploadedBy: userEmail,
     updatedAt: new Date().toISOString(),
@@ -1611,32 +2143,138 @@ function updateRequisitionFinanceDecision(token, requisitionNumber, decision) {
   if (session.user.role !== "Admin" && session.user.department !== "Finance") {
     throw new Error("Only Finance or an administrator can approve requisitions.");
   }
-  if (!["APPROVED", "DISAPPROVED"].includes(decision.decision)) {
+  const input = decision || {};
+  if (!["APPROVED", "DISAPPROVED"].includes(input.decision)) {
     throw new Error("Choose APPROVED or DISAPPROVED.");
   }
-  const row = readTable_("REQUISITION").find(function (item) {
-    return item.requisitionNumber === requisitionNumber;
-  });
-  if (!row) throw new Error("Requisition " + requisitionNumber + " was not found.");
-  const uploaded = uploadApprovalAttachment_(
-    decision.fileDataUrl,
-    decision.fileName,
-    row.fileNo,
-    "FINANCE DECISION",
-    session.user.email,
-  );
-  const updates = {
-    approvalStatus: decision.decision,
-    approvalNote: decision.note || "",
-    approvalBy: session.user.email,
-    approvalAt: new Date().toISOString(),
-  };
-  if (uploaded) {
-    updates.financeDocName = uploaded.name;
-    updates.financeDocId = uploaded.id;
-    updates.financeDocLink = uploaded.webViewLink || "";
-    updates.financeDocMimeType = uploaded.mimeType || "";
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const row = readTable_("REQUISITION").find(function (item) {
+      return String(item.requisitionNumber || "").trim().toUpperCase() ===
+        String(requisitionNumber || "").trim().toUpperCase();
+    });
+    if (!row) throw new Error("Requisition " + requisitionNumber + " was not found.");
+    if (row.paymentStatus === "PAID" && input.decision !== "APPROVED") {
+      throw new Error("A paid requisition cannot be disapproved. Contact an administrator to correct a payment record.");
+    }
+    const uploaded = uploadApprovalAttachment_(
+      input.fileDataUrl,
+      input.fileName,
+      row.fileNo,
+      "FINANCE DECISION",
+      session.user.email,
+    );
+    const updates = {
+      approvalStatus: input.decision,
+      approvalNote: input.note || "",
+      approvalBy: session.user.email,
+      approvalAt: new Date().toISOString(),
+    };
+    if (uploaded) {
+      updates.financeDocName = uploaded.name;
+      updates.financeDocId = uploaded.id;
+      updates.financeDocLink = uploaded.webViewLink || "";
+      updates.financeDocMimeType = uploaded.mimeType || "";
+    }
+    if (input.decision === "APPROVED") {
+      upsertRequisitionCost_(Object.assign({}, row, updates), row.paymentStatus === "PAID");
+    } else {
+      deleteRequisitionCost_(requisitionNumber);
+    }
+    updateRowsByKey_("REQUISITION", "requisitionNumber", requisitionNumber, updates);
+  } finally {
+    lock.releaseLock();
   }
-  updateRowsByKey_("REQUISITION", "requisitionNumber", requisitionNumber, updates);
+  return readTable_("REQUISITION");
+}
+
+function assertUniqueRequisitionNumber_(requisitionNumber) {
+  const target = String(requisitionNumber || "").trim().toUpperCase();
+  if (!target) throw new Error("Requisition Ref is required.");
+  if (readTable_("REQUISITION").some(function (row) {
+    return String(row.requisitionNumber || "").trim().toUpperCase() === target;
+  })) {
+    throw new Error("Requisition Ref '" + requisitionNumber + "' already exists.");
+  }
+}
+
+function requisitionCostRecord_(requisition, paid) {
+  const register = registerRecordForFile_(requisition.fileNo);
+  const record = {
+    customer: requisition.client || (register && register.client) || "",
+    date: requisition.date || new Date().toISOString().slice(0, 10),
+    generalService: requisition.category || "",
+    fileReference: requisition.fileNo || "",
+    blNoRef: requisition.awb || (register && register.bookingAwb) || "",
+    containerNos: requisition.container || (register && register.container) || "",
+    costService: requisition.description || requisition.category || "",
+    supplier: "",
+    plannedCostUsd: paid ? "" : requisition.amountUsd || "",
+    plannedCostRwf: paid ? "" : requisition.amountRwf || "",
+    actualCostUsd: paid ? requisition.amountUsd || "" : "",
+    actualCostRwf: paid ? requisition.amountRwf || "" : "",
+    requisitionNumber: requisition.requisitionNumber,
+    costStatus: paid ? "ACTUAL" : "PLANNED",
+  };
+  return record;
+}
+
+function upsertRequisitionCost_(requisition, paid) {
+  const matches = readTable_("COSTING").filter(function (row) {
+    return String(row.requisitionNumber || "").trim().toUpperCase() ===
+      String(requisition.requisitionNumber || "").trim().toUpperCase();
+  });
+  const record = requisitionCostRecord_(requisition, paid);
+  if (matches.length > 1) {
+    throw new Error("More than one Costing row is linked to requisition " + requisition.requisitionNumber + ".");
+  }
+  if (matches.length === 1) {
+    updateRowsByKey_("COSTING", "requisitionNumber", requisition.requisitionNumber, record);
+  } else {
+    appendCanonicalRow_("COSTING", record);
+  }
+}
+
+function deleteRequisitionCost_(requisitionNumber) {
+  const context = openTable_("COSTING");
+  const matches = readTable_("COSTING").filter(function (row) {
+    return String(row.requisitionNumber || "").trim().toUpperCase() ===
+      String(requisitionNumber || "").trim().toUpperCase();
+  });
+  matches.map(function (row) { return row._sheetRow; })
+    .sort(function (left, right) { return right - left; })
+    .forEach(function (rowNumber) {
+      context.sheet.deleteRow(rowNumber);
+    });
+  SpreadsheetApp.flush();
+}
+
+function markRequisitionPaid(token, requisitionNumber) {
+  const session = requireSession_(token);
+  if (session.user.role !== "Admin" && session.user.department !== "Finance") {
+    throw new Error("Only Finance or an administrator can mark a requisition as paid.");
+  }
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const row = readTable_("REQUISITION").find(function (item) {
+      return String(item.requisitionNumber || "").trim().toUpperCase() ===
+        String(requisitionNumber || "").trim().toUpperCase();
+    });
+    if (!row) throw new Error("Requisition " + requisitionNumber + " was not found.");
+    if (row.approvalStatus !== "APPROVED") {
+      throw new Error("Only an approved requisition can be marked as paid.");
+    }
+    const updates = {
+      paymentStatus: "PAID",
+      paidAt: new Date().toISOString(),
+      paidBy: session.user.email,
+    };
+    upsertRequisitionCost_(Object.assign({}, row, updates), true);
+    updateRowsByKey_("REQUISITION", "requisitionNumber", requisitionNumber, updates);
+  } finally {
+    lock.releaseLock();
+  }
   return readTable_("REQUISITION");
 }

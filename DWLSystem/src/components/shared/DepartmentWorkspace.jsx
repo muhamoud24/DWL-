@@ -11,6 +11,7 @@ import SalesDashboard from "../dashboards/SalesDashboard";
 import DepartmentCrm from "./DepartmentCrm";
 import DepartmentOverview from "./DepartmentOverview";
 import DocumentSigningDesk from "./DocumentSigningDesk";
+import OperationsDocumentTracker from "./OperationsDocumentTracker";
 import SheetRegisterPanel from "./SheetRegisterPanel";
 
 const DEPARTMENT_DASHBOARDS = {
@@ -84,6 +85,24 @@ function DepartmentWorkspace({ currentUser, activeDepartment }) {
           Document Signing
         </button>
 
+        {activeDepartment === "Operations" && (
+          <button
+            type="button"
+            onClick={() => setActiveSubTab("DOCUMENT_TRACKING")}
+            style={{
+              padding: "8px 14px",
+              borderRadius: "6px",
+              border: "none",
+              background: activeSubTab === "DOCUMENT_TRACKING" ? "#0f4c6c" : "#f1f5f9",
+              color: activeSubTab === "DOCUMENT_TRACKING" ? "#ffffff" : "#1e293b",
+              fontWeight: 700,
+              cursor: "pointer",
+            }}
+          >
+            Document Tracking
+          </button>
+        )}
+
         {config.hasCrm && (
           <button
             type="button"
@@ -134,6 +153,10 @@ function DepartmentWorkspace({ currentUser, activeDepartment }) {
           currentUser={currentUser}
           activeDepartment={activeDepartment}
         />
+      )}
+
+      {activeSubTab === "DOCUMENT_TRACKING" && activeDepartment === "Operations" && (
+        <OperationsDocumentTracker currentUser={currentUser} />
       )}
 
       {activeSubTab === "CRM" && config.hasCrm && (

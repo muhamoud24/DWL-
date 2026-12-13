@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+  createDocumentationScope,
   listDocumentationScopes,
   listDriveFiles,
   listDriveFolders,
@@ -25,6 +26,10 @@ function DocumentationVault({ currentUser }) {
   const [statusMsg, setStatusMsg] = useState("");
   const [error, setError] = useState("");
   const [previewFile, setPreviewFile] = useState(null);
+  const [newScopeName, setNewScopeName] = useState("");
+  const [creatingScope, setCreatingScope] = useState(false);
+  const canCreateScope = currentUser?.role === "Admin" ||
+    (currentUser?.selectedDepartment || currentUser?.department) === "Operations";
 
   useEffect(() => {
     listDocumentationScopes()
@@ -53,6 +58,32 @@ function DocumentationVault({ currentUser }) {
       setCustomers(await listDriveFolders(scope.id));
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "Could not load client folders.");
+    }
+  }
+
+  async function handleCreateScope(event) {
+    event.preventDefault();
+    setError("");
+    setStatusMsg("");
+    setCreatingScope(true);
+    try {
+      const created = await createDocumentationScope(newScopeName);
+      const availableScopes = await listDocumentationScopes();
+      setScopes(availableScopes);
+      const selected = availableScopes.find((scope) => scope.id === created.id) || created;
+      setSelectedScope(selected);
+      setCustomers(await listDriveFolders(selected.id));
+      setSelectedCustomer("");
+      setFileFolders([]);
+      setSelectedFileNo("");
+      setActiveFolder(null);
+      setDriveFiles([]);
+      setNewScopeName("");
+      setStatusMsg(`Scope folder "${selected.name}" is ready. It uses the default document checklist.`);
+    } catch (scopeError) {
+      setError(scopeError instanceof Error ? scopeError.message : "Could not create the scope folder.");
+    } finally {
+      setCreatingScope(false);
     }
   }
 
@@ -167,6 +198,31 @@ function DocumentationVault({ currentUser }) {
 
       {error && <p className="login-error" role="alert">{error}</p>}
       {statusMsg && <p className="form-success" role="status">{statusMsg}</p>}
+
+      {canCreateScope && (
+        <form className="admin-form-card" onSubmit={handleCreateScope}>
+          <h4>Create a scope of work</h4>
+          <p className="setup-help">
+            Scope folders are created under the configured Drive root. New scopes use the shared default document checklist.
+          </p>
+          <div className="documentation-folder-fields">
+            <div className="field-group">
+              <label className="field-label" htmlFor="new-documentation-scope">Scope name</label>
+              <input
+                id="new-documentation-scope"
+                className="field-input"
+                value={newScopeName}
+                onChange={(event) => setNewScopeName(event.target.value)}
+                maxLength={60}
+                required
+              />
+            </div>
+            <button className="secondary-button" type="submit" disabled={creatingScope}>
+              {creatingScope ? "Creating..." : "Create scope folder"}
+            </button>
+          </div>
+        </form>
+      )}
 
       {scopes.length === 0 ? (
         <p className="scope-alert">No scope folders found. Ask an administrator to configure the company Drive root.</p>

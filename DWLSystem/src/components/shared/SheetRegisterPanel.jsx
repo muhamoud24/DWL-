@@ -5,6 +5,8 @@ import {
   canEditSheet,
   canUploadSignedRequisition,
   normalizeDocumentationScopes,
+  DOCUMENTATION_SCOPES,
+  REQUISITION_CATEGORIES,
   REGISTER_CURRENCIES,
   SHEETS_SCHEMA,
   STANDARD_CURRENCIES,
@@ -16,6 +18,10 @@ import {
   lookupByFileKey,
   updateSheetRowByKey,
   updateRequisitionFinanceDecision,
+  addRequisitionCategory,
+  getRequisitionCategories,
+  listDocumentationScopes,
+  markRequisitionPaid,
 } from "../../services/sheetsApi";
 import { isDateInPeriod } from "../../utils/dateFilters";
 import RequisitionVoucherModal from "./RequisitionVoucherModal";
@@ -65,7 +71,12 @@ function SheetRegisterPanel({ currentUser, activeDepartment, sheetKey }) {
   const canFinanceApprove = canApproveRequisition(currentUser);
 
   const [rows, setRows] = useState([]);
+  const [registerRows, setRegisterRows] = useState([]);
+  const [requisitionCategories, setRequisitionCategories] = useState(REQUISITION_CATEGORIES);
+  const [scopeFolders, setScopeFolders] = useState([]);
   const [formValues, setFormValues] = useState(() => getDefaultFormState(sheetKey));
+  const [customCategoryInput, setCustomCategoryInput] = useState("");
+  const [saveCategoryForReuse, setSaveCategoryForReuse] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
@@ -114,6 +125,33 @@ function SheetRegisterPanel({ currentUser, activeDepartment, sheetKey }) {
     };
   }, [sheetKey, activeDepartment]);
 
+  useEffect(() => {
+    let active = true;
+    if (sheetKey === "REQUISITION") {
+      Promise.all([fetchSheetRows("FILE_REGISTER"), getRequisitionCategories()])
+        .then(([register, categories]) => {
+          if (!active) return;
+          setRegisterRows(register);
+          setRequisitionCategories(categories);
+        })
+        .catch((loadError) => {
+          if (active) setErrorMessage(getErrorMessage(loadError));
+        });
+    }
+    if (sheetKey === "FILE_REGISTER") {
+      listDocumentationScopes()
+        .then((folders) => {
+          if (active) setScopeFolders(folders);
+        })
+        .catch((loadError) => {
+          if (active) setErrorMessage(getErrorMessage(loadError));
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, [sheetKey, activeDepartment]);
+
   function updateField(key, value) {
     setFormValues((prev) => ({ ...prev, [key]: value }));
   }
@@ -124,8 +162,23 @@ function SheetRegisterPanel({ currentUser, activeDepartment, sheetKey }) {
 
     try {
       setErrorMessage("");
+      const selectedCategory =
+        sheetKey === "REQUISITION" && formValues.category === "__CUSTOM_CATEGORY__"
+          ? customCategoryInput.trim().replace(/\s+/g, " ").toUpperCase()
+          : formValues.category;
+      if (sheetKey === "REQUISITION" && !selectedCategory) {
+        throw new Error("Choose or enter a requisition category.");
+      }
+      if (
+        sheetKey === "REQUISITION" &&
+        formValues.category === "__CUSTOM_CATEGORY__" &&
+        saveCategoryForReuse
+      ) {
+        setRequisitionCategories(await addRequisitionCategory(selectedCategory));
+      }
       const payload = {
         ...formValues,
+        ...(sheetKey === "REQUISITION" ? { category: selectedCategory } : {}),
         ...(sheetKey === "FILE_REGISTER"
           ? { scope: (formValues.scope || []).join(", ") }
           : {}),
@@ -149,6 +202,8 @@ function SheetRegisterPanel({ currentUser, activeDepartment, sheetKey }) {
       );
       setEditingKey("");
       setFormValues(getDefaultFormState(sheetKey));
+      setCustomCategoryInput("");
+      setSaveCategoryForReuse(false);
       await loadRows();
 
       if (sheetKey === "REQUISITION" && !isEditing) {
@@ -157,6 +212,19 @@ function SheetRegisterPanel({ currentUser, activeDepartment, sheetKey }) {
     } catch (error) {
       setErrorMessage(getErrorMessage(error));
     }
+  }
+
+  function handleFileNoSelection(fileNo) {
+    const register = registerRows.find(
+      (row) => String(row.fileNumber || "").trim().toUpperCase() === fileNo.trim().toUpperCase(),
+    );
+    setFormValues((previous) => ({
+      ...previous,
+      fileNo,
+      client: register?.client || "",
+      awb: register?.bookingAwb || "",
+      container: register?.container || "",
+    }));
   }
 
   function handleEditFileRegister(row) {
@@ -222,6 +290,16 @@ function SheetRegisterPanel({ currentUser, activeDepartment, sheetKey }) {
     }
   }
 
+  async function handleMarkRequisitionPaid(row) {
+    try {
+      setErrorMessage("");
+      setRows(await markRequisitionPaid(row.requisitionNumber));
+      setStatusMessage(`Requisition ${row.requisitionNumber} marked paid and moved to actual Costing.`);
+    } catch (error) {
+      setErrorMessage(getErrorMessage(error));
+    }
+  }
+
   const filteredRows = useMemo(() => {
     return rows.filter((row) => {
       const q = searchQuery.trim().toLowerCase();
@@ -236,6 +314,15 @@ function SheetRegisterPanel({ currentUser, activeDepartment, sheetKey }) {
       return matchesSearch && matchesFrom && matchesTo && matchesPeriod;
     });
   }, [rows, searchQuery, dateFrom, dateTo, periodFilter, sheetKey]);
+
+  const scopeOptions = useMemo(() => {
+    const options = new Map();
+    [...DOCUMENTATION_SCOPES, ...scopeFolders.map((folder) => folder.name)].forEach((name) => {
+      const key = String(name).trim().toUpperCase();
+      if (!options.has(key)) options.set(key, name);
+    });
+    return [...options.values()];
+  }, [scopeFolders]);
 
   const periodTotals = useMemo(() => {
     if (sheetKey !== "REQUISITION") return null;
@@ -311,90 +398,165 @@ function SheetRegisterPanel({ currentUser, activeDepartment, sheetKey }) {
               gap: "12px",
             }}
           >
-            {schema.fields.map((field) => (
-              <div
-                key={field.key}
-                style={{
-                  display: "flex",
-                  flexDirection: "column",
-                  gridColumn: field.type === "multi-select" ? "1 / -1" : undefined,
-                }}
-              >
-                {field.type !== "multi-select" && (
-                  <label style={{ fontSize: "0.78rem", fontWeight: 700, marginBottom: "4px" }}>
-                    {field.label} {field.required && <span style={{ color: "#dc2626" }}>*</span>}
-                  </label>
-                )}
-                {field.type === "multi-select" ? (
-                  <fieldset
-                    style={{
-                      margin: 0,
-                      padding: "10px 12px",
-                      border: "1px solid #cbd5e1",
-                      borderRadius: "6px",
-                    }}
-                  >
-                    <legend style={{ padding: "0 4px", fontSize: "0.78rem", fontWeight: 700 }}>
-                      {field.label}
-                    </legend>
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: "12px 18px" }}>
-                      {field.options.map((option) => (
-                        <label
-                          key={option}
-                          style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={(formValues[field.key] || []).includes(option.toUpperCase())}
-                            onChange={(event) => {
-                              const selected = new Set(formValues[field.key] || []);
-                              if (event.target.checked) selected.add(option.toUpperCase());
-                              else selected.delete(option.toUpperCase());
-                              updateField(
-                                field.key,
-                                field.options
-                                  .map((scope) => scope.toUpperCase())
-                                  .filter((scope) => selected.has(scope)),
-                              );
-                            }}
-                          />
-                          {option}
-                        </label>
+            {schema.fields.map((field) => {
+              const options = field.key === "scope" ? scopeOptions : field.options || [];
+              const isCustomCategory =
+                field.key === "category" && formValues.category === "__CUSTOM_CATEGORY__";
+              const canSaveCategory =
+                currentUser?.role === "Admin" ||
+                (currentUser?.selectedDepartment || currentUser?.department) === "Operations";
+              return (
+                <div
+                  key={field.key}
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gridColumn: field.type === "multi-select" ? "1 / -1" : undefined,
+                  }}
+                >
+                  {field.type !== "multi-select" && (
+                    <label style={{ fontSize: "0.78rem", fontWeight: 700, marginBottom: "4px" }}>
+                      {field.label} {field.required && <span style={{ color: "#dc2626" }}>*</span>}
+                    </label>
+                  )}
+                  {field.type === "multi-select" ? (
+                    <fieldset
+                      style={{
+                        margin: 0,
+                        padding: "10px 12px",
+                        border: "1px solid #cbd5e1",
+                        borderRadius: "6px",
+                      }}
+                    >
+                      <legend style={{ padding: "0 4px", fontSize: "0.78rem", fontWeight: 700 }}>
+                        {field.label}
+                      </legend>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: "12px 18px" }}>
+                        {options.map((option) => (
+                          <label
+                            key={option}
+                            style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={(formValues[field.key] || []).includes(option.toUpperCase())}
+                              onChange={(event) => {
+                                const selected = new Set(formValues[field.key] || []);
+                                if (event.target.checked) selected.add(option.toUpperCase());
+                                else selected.delete(option.toUpperCase());
+                                updateField(
+                                  field.key,
+                                  options
+                                    .map((scope) => scope.toUpperCase())
+                                    .filter((scope) => selected.has(scope)),
+                                );
+                              }}
+                            />
+                            {option}
+                          </label>
+                        ))}
+                      </div>
+                      <small style={{ display: "block", marginTop: "8px", color: "#64748b" }}>
+                        Select any combination of scopes.
+                      </small>
+                    </fieldset>
+                  ) : field.type === "file-number" ? (
+                    <select
+                      required={field.required}
+                      value={formValues.fileNo || ""}
+                      onChange={(event) => handleFileNoSelection(event.target.value)}
+                      style={{ padding: "8px", borderRadius: "5px", border: "1px solid #cbd5e1" }}
+                    >
+                      <option value="">-- Select File No --</option>
+                      {registerRows.map((row) => (
+                        <option key={row.fileNumber} value={row.fileNumber}>
+                          {row.fileNumber}{row.client ? ` — ${row.client}` : ""}
+                        </option>
                       ))}
-                    </div>
-                    <small style={{ display: "block", marginTop: "8px", color: "#64748b" }}>
-                      Select any combination of scopes.
-                    </small>
-                  </fieldset>
-                ) : field.type === "select" ? (
-                  <select
-                    required={field.required}
-                    disabled={Boolean(editingKey && field.key === schema.relationalKeyField)}
-                    value={formValues[field.key] || ""}
-                    onChange={(e) => updateField(field.key, e.target.value)}
-                    style={{ padding: "8px", borderRadius: "5px", border: "1px solid #cbd5e1" }}
-                  >
-                    <option value="">-- Select --</option>
-                    {field.options.map((opt) => (
-                      <option key={opt} value={opt}>
-                        {opt}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    type={field.type || "text"}
-                    step={field.type === "number" ? "any" : undefined}
-                    required={field.required}
-                    disabled={Boolean(editingKey && field.key === schema.relationalKeyField)}
-                    placeholder={field.placeholder || ""}
-                    value={formValues[field.key] || ""}
-                    onChange={(e) => updateField(field.key, e.target.value)}
-                    style={{ padding: "8px", borderRadius: "5px", border: "1px solid #cbd5e1" }}
-                  />
-                )}
-              </div>
-            ))}
+                    </select>
+                  ) : field.type === "category" ? (
+                    <>
+                      <select
+                        required={field.required && !isCustomCategory}
+                        value={isCustomCategory ? "__CUSTOM_CATEGORY__" : formValues.category || ""}
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          updateField("category", value);
+                          if (value !== "__CUSTOM_CATEGORY__") {
+                            setCustomCategoryInput("");
+                            setSaveCategoryForReuse(false);
+                          }
+                        }}
+                        style={{ padding: "8px", borderRadius: "5px", border: "1px solid #cbd5e1" }}
+                      >
+                        <option value="">-- Select --</option>
+                        {[...new Set(requisitionCategories)].map((category) => (
+                          <option key={category} value={category}>{category}</option>
+                        ))}
+                        <option value="__CUSTOM_CATEGORY__">Add a custom category…</option>
+                      </select>
+                      {isCustomCategory && (
+                        <>
+                          <input
+                            className="field-input"
+                            aria-label="Custom requisition category"
+                            placeholder="Enter a category for this requisition"
+                            value={customCategoryInput}
+                            onChange={(event) => setCustomCategoryInput(event.target.value)}
+                            required
+                          />
+                          {canSaveCategory && (
+                            <label style={{ marginTop: "6px", fontSize: "0.82rem" }}>
+                              <input
+                                type="checkbox"
+                                checked={saveCategoryForReuse}
+                                onChange={(event) => setSaveCategoryForReuse(event.target.checked)}
+                              />{" "}
+                              Save this category for reuse
+                            </label>
+                          )}
+                        </>
+                      )}
+                    </>
+                  ) : field.type === "readonly" ? (
+                    <input
+                      className="field-input"
+                      value={formValues[field.key] || ""}
+                      readOnly
+                      aria-readonly="true"
+                      placeholder="Automatically filled from File Register"
+                    />
+                  ) : field.type === "select" ? (
+                    <select
+                      required={field.required}
+                      disabled={Boolean(editingKey && field.key === schema.relationalKeyField)}
+                      value={formValues[field.key] || ""}
+                      onChange={(e) => updateField(field.key, e.target.value)}
+                      style={{ padding: "8px", borderRadius: "5px", border: "1px solid #cbd5e1" }}
+                    >
+                      <option value="">-- Select --</option>
+                      {options.map((opt) => (
+                        <option key={opt} value={opt}>{opt}</option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type={field.type || "text"}
+                      step={field.type === "number" ? "any" : undefined}
+                      required={field.required}
+                      disabled={
+                        Boolean(editingKey && field.key === schema.relationalKeyField) ||
+                        Boolean(field.autoFromRegister && formValues[field.key])
+                      }
+                      placeholder={field.placeholder || ""}
+                      value={formValues[field.key] || ""}
+                      onChange={(e) => updateField(field.key, e.target.value)}
+                      style={{ padding: "8px", borderRadius: "5px", border: "1px solid #cbd5e1" }}
+                    />
+                  )}
+                </div>
+              );
+            })}
 
             {sheetKey === "FILE_REGISTER" && (
               <>
@@ -733,7 +895,8 @@ function SheetRegisterPanel({ currentUser, activeDepartment, sheetKey }) {
               </tr>
             ) : (
               filteredRows.map((row, idx) => {
-                const status = row.approvalStatus || "PENDING";
+                const status = String(row.approvalStatus || "PENDING").toUpperCase();
+                const paymentStatus = String(row.paymentStatus || "UNPAID").toUpperCase();
                 return (
                   <tr key={row.rowId || idx} style={{ borderBottom: "1px solid #e2e8f0" }}>
                     <td style={{ padding: "8px", whiteSpace: "nowrap" }}>
@@ -902,7 +1065,35 @@ function SheetRegisterPanel({ currentUser, activeDepartment, sheetKey }) {
                               </button>
                             )}
 
-                            {canFinanceApprove && (
+                            {canFinanceApprove && status === "APPROVED" && paymentStatus !== "PAID" && (
+                              <button
+                                type="button"
+                                onClick={() => handleMarkRequisitionPaid(row)}
+                                style={{
+                                  padding: "4px 8px",
+                                  fontSize: "0.74rem",
+                                  background: "#15803d",
+                                  color: "#fff",
+                                  border: "none",
+                                  borderRadius: "4px",
+                                  cursor: "pointer",
+                                  fontWeight: 700,
+                                }}
+                              >
+                                Mark paid
+                              </button>
+                            )}
+
+                            {paymentStatus === "PAID" && (
+                              <span
+                                title={row.paidAt ? `Paid at ${row.paidAt}` : ""}
+                                style={{ fontSize: "0.72rem", color: "#15803d", fontWeight: 800 }}
+                              >
+                                PAID
+                              </span>
+                            )}
+
+                            {canFinanceApprove && paymentStatus !== "PAID" && (
                               <button
                                 type="button"
                                 onClick={() => {

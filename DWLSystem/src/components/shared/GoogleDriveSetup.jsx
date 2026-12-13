@@ -12,6 +12,7 @@ const TABLES = [
   ["COSTING", "Costing"],
   ["CRM_CLIENTS", "Client CRM"],
   ["SHIPMENT_DOCS", "Document index"],
+  ["DOCUMENT_MOVEMENTS", "Document issue/return history"],
 ];
 
 function GoogleDriveSetup() {
@@ -155,7 +156,10 @@ function GoogleDriveSetup() {
         <p className="setup-help">
           Search by the names already used in Drive, select the correct
           spreadsheet and tab, and confirm the row containing its column
-          headings. No demo rows are created.
+          headings. Create a blank tab for Document issue/return history if one
+          does not already exist, then map it separately;
+          required headings are added at the end of the selected header row
+          without reordering existing columns. No demo rows are created.
         </p>
         <div className="setup-table-list">
           {TABLES.map(([tableKey, label]) => {

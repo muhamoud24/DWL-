@@ -70,7 +70,13 @@ browser and never connects to company Sheets or Drive.
    A worker must use the Google account matching the email assigned by the
    admin. Grant each worker Google Drive and Sheets permissions to the selected
    company resources as needed; app department permissions do not replace
-   Google Drive permissions.
+   Google Drive permissions. For an in-app admin handover, first create and
+   activate the successor's staff account. In **Transfer administrator
+   access**, the current admin selects that account, confirms their current
+   password, and confirms deactivation. The successor becomes the sole app
+   administrator; the outgoing account is deactivated and signed out.
+   This transfers only the DIAMOND app role, not Apps Script project ownership
+   or the underlying Google Drive/Sheets ownership.
 4. Verify an empty dashboard, then test with a non-production File No:
    create a File Register row and a Requisition. Selecting the File No fills
    its client, booking/AWB, and container from the register. Finance approval
@@ -88,6 +94,17 @@ browser and never connects to company Sheets or Drive.
    login screen. The code is valid for 10 minutes, permits at most five
    attempts, and can be requested once per minute. Apps Script needs the
    `script.send_mail` OAuth permission; authorize the updated deployment.
+   To send recovery codes to a dedicated administrator mailbox, add the
+   `ADMIN_RECOVERY_EMAIL` script property in **Project Settings → Script
+   Properties**. If it is unset, codes go to the registered administrator's
+   Google account. Only the Apps Script project owner should change this
+   destination. The property does not grant mail permission; the account
+   executing the web app must still authorize mail and have available quota.
+   Failed sends are logged in Apps Script Executions and their error is
+   returned to the login page for diagnosis. To trigger the mail authorization
+   prompt without sending a test message, open the Apps Script editor as the
+   registered administrator, run `authorizeAdminRecoveryMail`, and approve the
+   requested permission.
 
 ## Google Sheets signing
 

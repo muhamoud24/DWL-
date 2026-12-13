@@ -1,15 +1,17 @@
 import { useEffect, useState } from "react";
 import { DEPARTMENTS } from "../../config/permissionsAndSchema";
-import { createPasswordVerifier } from "../../data/authUsers";
+import { createPasswordVerifier, derivePasswordHash } from "../../data/authUsers";
 import {
   adminCreateUser,
   adminResetPassword,
   adminSetUserActive,
   adminSetUserDepartment,
+  adminTransferAdmin,
+  getLoginChallenge,
   listUsers,
 } from "../../services/appApi";
 
-function AdminUserManagement() {
+function AdminUserManagement({ onHandoverComplete }) {
   const [users, setUsers] = useState([]);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -19,9 +21,14 @@ function AdminUserManagement() {
   const [resetEmail, setResetEmail] = useState("");
   const [resetPassword, setResetPassword] = useState("");
   const [confirmResetPassword, setConfirmResetPassword] = useState("");
+  const [successorEmail, setSuccessorEmail] = useState("");
+  const [currentAdminPassword, setCurrentAdminPassword] = useState("");
+  const [confirmHandover, setConfirmHandover] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const activeAdmin = users.find((user) => user.role === "Admin" && user.active);
+  const eligibleSuccessors = users.filter((user) => user.role !== "Admin" && user.active);
 
   async function refreshUsers() {
     setUsers(await listUsers());
@@ -120,6 +127,37 @@ function AdminUserManagement() {
     }
   }
 
+  async function handleAdminHandover(event) {
+    event.preventDefault();
+    setError("");
+    setMessage("");
+    if (!activeAdmin || !successorEmail) {
+      setError("Select an active staff account to become the new administrator.");
+      return;
+    }
+
+    setBusy(true);
+    let transferred = false;
+    try {
+      const challenge = await getLoginChallenge(activeAdmin.email);
+      const passwordHash = await derivePasswordHash(currentAdminPassword, challenge.salt);
+      await adminTransferAdmin(successorEmail, passwordHash);
+      setMessage(`Administrator access transferred to ${successorEmail}. Your account is deactivated.`);
+      setCurrentAdminPassword("");
+      transferred = true;
+    } catch (transferError) {
+      setError(
+        transferError instanceof Error
+          ? transferError.message
+          : "Could not transfer administrator access.",
+      );
+    } finally {
+      setBusy(false);
+    }
+
+    if (transferred) onHandoverComplete();
+  }
+
   return (
     <div className="admin-management">
       <p className="scope-alert">
@@ -163,6 +201,62 @@ function AdminUserManagement() {
           <label className="field-label" htmlFor="reset-password-confirm">Confirm new password</label>
           <input id="reset-password-confirm" className="field-input" type="password" minLength={12} value={confirmResetPassword} onChange={(event) => setConfirmResetPassword(event.target.value)} required />
           <button className="btn-primary" type="submit" disabled={busy}>Reset password</button>
+        </form>
+      </div>
+
+      <div className="admin-management-grid">
+        <form className="admin-form-card" onSubmit={handleAdminHandover}>
+          <h3>Transfer administrator access</h3>
+          <p className="scope-alert">
+            Select an active staff account and confirm with your current password.
+            The selected account becomes the Admin; your account is deactivated immediately.
+            This does not transfer ownership of the Apps Script project.
+          </p>
+          <label className="field-label" htmlFor="admin-successor">New administrator</label>
+          <select
+            id="admin-successor"
+            className="field-input"
+            value={successorEmail}
+            onChange={(event) => setSuccessorEmail(event.target.value)}
+            required
+            disabled={!eligibleSuccessors.length || busy}
+          >
+            <option value="">Select an active staff account</option>
+            {eligibleSuccessors.map((user) => (
+              <option key={user.email} value={user.email}>{user.name} — {user.email}</option>
+            ))}
+          </select>
+          {!eligibleSuccessors.length && (
+            <p className="setup-help">Create and activate the successor’s staff account before transferring.</p>
+          )}
+          <label className="field-label" htmlFor="current-admin-password">Current administrator password</label>
+          <input
+            id="current-admin-password"
+            className="field-input"
+            type="password"
+            autoComplete="current-password"
+            value={currentAdminPassword}
+            onChange={(event) => setCurrentAdminPassword(event.target.value)}
+            required
+            disabled={busy}
+          />
+          <label className="field-label" style={{ display: "flex", alignItems: "flex-start", gap: "8px" }}>
+            <input
+              type="checkbox"
+              checked={confirmHandover}
+              onChange={(event) => setConfirmHandover(event.target.checked)}
+              required
+              disabled={busy}
+            />
+            <span>I confirm that the outgoing Admin account will be deactivated.</span>
+          </label>
+          <button
+            className="btn-primary"
+            type="submit"
+            disabled={busy || !activeAdmin || !eligibleSuccessors.length || !confirmHandover}
+          >
+            {busy ? "Transferring access..." : "Transfer administrator access"}
+          </button>
         </form>
       </div>
 

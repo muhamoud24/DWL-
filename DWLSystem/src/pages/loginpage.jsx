@@ -11,7 +11,7 @@ import {
   requestAdminPasswordReset,
 } from "../services/appApi";
 
-function LoginPage({ appStatus, onLoginSuccess }) {
+function LoginPage({ appStatus, onLoginSuccess, notice }) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState(appStatus.googleEmail || "");
   const [password, setPassword] = useState("");
@@ -151,6 +151,8 @@ function LoginPage({ appStatus, onLoginSuccess }) {
               : "Sign in with your company Google account"}
           </p>
         </div>
+
+        {notice && <p className="form-success" role="status">{notice}</p>}
 
         {isBootstrap && (
           <p className="scope-alert">

@@ -350,6 +350,10 @@ export function adminSetUserActive(email, active) {
   return invokeAuthenticated("adminSetUserActive", email, active);
 }
 
+export function adminTransferAdmin(successorEmail, currentPasswordHash) {
+  return invokeAuthenticated("adminTransferAdmin", successorEmail, currentPasswordHash);
+}
+
 export function getStorageConfiguration() {
   return invokeAuthenticated("getStorageConfiguration");
 }

@@ -28,7 +28,7 @@ function getDisplayName(currentUser) {
   return "User";
 }
 
-function DashboardPage({ currentUser, onLogout, appStatus }) {
+function DashboardPage({ currentUser, onLogout, onAdminHandoverComplete, appStatus }) {
   const adminMode = isAdminUser(currentUser);
   const initialDepartment =
     currentUser.selectedDepartment || currentUser.department || DEPARTMENTS[0];
@@ -204,7 +204,7 @@ function DashboardPage({ currentUser, onLogout, appStatus }) {
               onNavigateDepartment={(dept) => setActiveView(dept)}
             />
           ) : activeView === "User Management" && adminMode ? (
-            <AdminUserManagement />
+            <AdminUserManagement onHandoverComplete={onAdminHandoverComplete} />
           ) : activeView === "Drive Setup" && adminMode ? (
             <GoogleDriveSetup />
           ) : activeView === "Documentation" ? (

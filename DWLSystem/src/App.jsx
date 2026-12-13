@@ -17,6 +17,7 @@ function App() {
   const [currentUser, setCurrentUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const [initializationError, setInitializationError] = useState("");
+  const [handoverNotice, setHandoverNotice] = useState("");
 
   useEffect(() => {
     async function initialize() {
@@ -71,6 +72,14 @@ function App() {
     sessionStorage.setItem(SESSION_STORAGE_KEY, authResult.token);
     setCurrentUser(authResult.user);
     setAppStatus((status) => ({ ...status, adminExists: true }));
+    setHandoverNotice("");
+  }
+
+  function handleAdminHandoverComplete() {
+    sessionStorage.removeItem(SESSION_STORAGE_KEY);
+    setAppSession("");
+    setCurrentUser(null);
+    setHandoverNotice("Administrator handover complete. Sign in with the new administrator account.");
   }
 
   async function handleLogout() {
@@ -107,6 +116,7 @@ function App() {
       <LoginPage
         appStatus={appStatus}
         onLoginSuccess={handleLoginSuccess}
+        notice={handoverNotice}
       />
     );
   }
@@ -115,6 +125,7 @@ function App() {
     <DashboardPage
       currentUser={currentUser}
       onLogout={handleLogout}
+      onAdminHandoverComplete={handleAdminHandoverComplete}
       appStatus={appStatus}
     />
   );

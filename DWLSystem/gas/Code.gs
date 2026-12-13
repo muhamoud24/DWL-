@@ -5,6 +5,7 @@ const REQUISITION_CATEGORIES_KEY = "DWL_REQUISITION_CATEGORIES";
 const DOCUMENT_TRACKING_SETTINGS_KEY = "DWL_DOCUMENT_TRACKING_SETTINGS";
 const ADMIN_RESET_CODE_PREFIX = "DWL_ADMIN_RESET_CODE_";
 const ADMIN_RESET_RATE_PREFIX = "DWL_ADMIN_RESET_RATE_";
+const ADMIN_RECOVERY_EMAIL_PROPERTY = "ADMIN_RECOVERY_EMAIL";
 const SESSION_TTL_SECONDS = 21600;
 const DEFAULT_HEADER_ROW = 1;
 const DOCUMENT_MAX_BYTES = 10 * 1024 * 1024;
@@ -495,6 +496,27 @@ function adminResetKey_(prefix, email) {
   return prefix + Utilities.base64EncodeWebSafe(String(email || "").toLowerCase()).replace(/=+$/g, "");
 }
 
+function adminRecoveryEmail_(adminEmail) {
+  const configuredEmail = PropertiesService.getScriptProperties()
+    .getProperty(ADMIN_RECOVERY_EMAIL_PROPERTY);
+  const recipient = String(configuredEmail || adminEmail || "").trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
+    throw new Error("Set a valid ADMIN_RECOVERY_EMAIL script property or administrator email.");
+  }
+  return recipient;
+}
+
+function authorizeAdminRecoveryMail() {
+  const activeEmail = requireGoogleEmail_();
+  const admin = readUser_(activeEmail);
+  if (!admin || admin.role !== "Admin" || !admin.active) {
+    throw new Error("Sign in to Apps Script with the registered administrator Google account.");
+  }
+  const remainingQuota = MailApp.getRemainingDailyQuota();
+  Logger.log("Admin recovery mail authorization is active. Remaining daily recipients: " + remainingQuota);
+  return remainingQuota;
+}
+
 function requestAdminPasswordReset(email) {
   const activeEmail = requireGoogleEmail_();
   const normalizedEmail = String(email || "").trim().toLowerCase();
@@ -505,6 +527,7 @@ function requestAdminPasswordReset(email) {
   if (!admin || admin.role !== "Admin" || !admin.active) return true;
 
   const properties = PropertiesService.getScriptProperties();
+  const recoveryEmail = adminRecoveryEmail_(normalizedEmail);
   const now = Date.now();
   const rateKey = adminResetKey_(ADMIN_RESET_RATE_PREFIX, normalizedEmail);
   const codeKey = adminResetKey_(ADMIN_RESET_CODE_PREFIX, normalizedEmail);
@@ -538,16 +561,22 @@ function requestAdminPasswordReset(email) {
   }
 
   try {
+    const remainingQuota = MailApp.getRemainingDailyQuota();
+    if (remainingQuota < 1) {
+      throw new Error("The Apps Script account has reached its daily email recipient limit.");
+    }
     MailApp.sendEmail({
-      to: normalizedEmail,
+      to: recoveryEmail,
       subject: "DIAMOND system administrator password recovery",
       body: "Your administrator password recovery code is " + codeRecord.code +
         ". It expires in 10 minutes. If you did not request this, ignore this email.",
     });
   } catch (error) {
+    const detail = error && error.message ? error.message : String(error);
+    console.error("Admin password recovery email failed: " + detail);
     properties.deleteProperty(codeKey);
     properties.deleteProperty(rateKey);
-    throw new Error("The verification email could not be sent. Check Apps Script mail authorization and try again.");
+    throw new Error("The verification email could not be sent. " + detail);
   }
   delete codeRecord.code;
   return true;
@@ -719,6 +748,98 @@ function adminSetUserActive(token, email, active) {
   user.active = Boolean(active);
   writeUser_(user);
   return true;
+}
+
+function restoreHandoverProperty_(properties, key, value) {
+  if (value === null) {
+    properties.deleteProperty(key);
+  } else {
+    properties.setProperty(key, value);
+  }
+}
+
+function adminTransferAdmin(token, successorEmail, currentPasswordHash) {
+  const session = requireAdmin_(token);
+  const currentEmail = session.user.email;
+  const nextEmail = String(successorEmail || "").trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextEmail) || nextEmail === currentEmail) {
+    throw new Error("Select a different, valid staff account for the new administrator.");
+  }
+  if (typeof currentPasswordHash !== "string" || !/^[A-Za-z0-9+/]{43}=$/.test(currentPasswordHash)) {
+    throw new Error("Enter your current administrator password to confirm the handover.");
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const properties = PropertiesService.getScriptProperties();
+    const currentAdmin = readUser_(currentEmail);
+    const successor = readUser_(nextEmail);
+    if (!currentAdmin || currentAdmin.role !== "Admin" || !currentAdmin.active) {
+      throw new Error("The current administrator account is no longer active.");
+    }
+    requirePassword_(currentPasswordHash, currentAdmin);
+    if (!successor || successor.role === "Admin" || !successor.active) {
+      throw new Error("Choose an existing active staff account.");
+    }
+
+    const allProperties = properties.getProperties();
+    const activeAdmins = Object.keys(allProperties)
+      .filter(function (key) { return key.indexOf(PROPERTY_PREFIX) === 0; })
+      .map(function (key) { return JSON.parse(allProperties[key]); })
+      .filter(function (user) { return user.role === "Admin" && user.active; });
+    if (activeAdmins.length !== 1 || activeAdmins[0].email !== currentEmail) {
+      throw new Error("The administrator accounts are inconsistent. Contact the Apps Script project owner.");
+    }
+    const configuredAdminEmail = String(properties.getProperty("DWL_ADMIN_EMAIL") || "")
+      .trim()
+      .toLowerCase();
+    if (configuredAdminEmail && configuredAdminEmail !== currentEmail) {
+      throw new Error("The administrator setting does not match the signed-in account.");
+    }
+
+    const currentKey = userPropertyKey_(currentEmail);
+    const successorKey = userPropertyKey_(nextEmail);
+    const originalCurrent = properties.getProperty(currentKey);
+    const originalSuccessor = properties.getProperty(successorKey);
+    const originalAdminEmail = properties.getProperty("DWL_ADMIN_EMAIL");
+    const updatedSuccessor = Object.assign({}, successor, {
+      role: "Admin",
+      department: "All",
+      active: true,
+    });
+    const deactivatedAdmin = Object.assign({}, currentAdmin, {
+      role: "Department",
+      department: ["Operations", "Sales", "Finance", "Clearing"].indexOf(currentAdmin.department) >= 0
+        ? currentAdmin.department
+        : "Operations",
+      active: false,
+    });
+
+    try {
+      writeUser_(updatedSuccessor);
+      writeUser_(deactivatedAdmin);
+      properties.setProperty("DWL_ADMIN_EMAIL", nextEmail);
+    } catch (error) {
+      try {
+        restoreHandoverProperty_(properties, currentKey, originalCurrent);
+        restoreHandoverProperty_(properties, successorKey, originalSuccessor);
+        restoreHandoverProperty_(properties, "DWL_ADMIN_EMAIL", originalAdminEmail);
+      } catch (rollbackError) {
+        const rollbackDetail = rollbackError && rollbackError.message
+          ? rollbackError.message
+          : String(rollbackError);
+        console.error("Administrator handover rollback failed: " + rollbackDetail);
+        throw new Error("Handover failed and automatic rollback was incomplete. Contact the Apps Script project owner.");
+      }
+      throw error;
+    }
+
+    CacheService.getScriptCache().remove("DWL_SESSION_" + session.token);
+    return { adminEmail: nextEmail, previousAdminDeactivated: true };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function getStorageConfig_() {

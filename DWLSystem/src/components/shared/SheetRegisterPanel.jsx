@@ -1,9 +1,10 @@
 // src/components/shared/SheetRegisterPanel.jsx
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   canApproveRequisition,
   canEditSheet,
   canUploadSignedRequisition,
+  normalizeDocumentationScopes,
   REGISTER_CURRENCIES,
   SHEETS_SCHEMA,
   STANDARD_CURRENCIES,
@@ -13,13 +14,16 @@ import {
   fetchSheetRows,
   insertSheetRow,
   lookupByFileKey,
+  updateSheetRowByKey,
   updateRequisitionFinanceDecision,
 } from "../../services/sheetsApi";
 import { isDateInPeriod } from "../../utils/dateFilters";
 import RequisitionVoucherModal from "./RequisitionVoucherModal";
 
 function getDefaultFormState(sheetKey) {
-  if (sheetKey === "FILE_REGISTER") return { cargoCurrency: "USD", cargoValue: "" };
+  if (sheetKey === "FILE_REGISTER") {
+    return { cargoCurrency: "USD", cargoValue: "", scope: [] };
+  }
   if (sheetKey === "REQUISITION") {
     return { department: "OPERATIONS", quantity: "1", reqCurrency: "RWF", reqAmount: "" };
   }
@@ -38,6 +42,22 @@ function getDefaultFormState(sheetKey) {
   return {};
 }
 
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") resolve(reader.result);
+      else reject(new Error("The selected document could not be read."));
+    };
+    reader.onerror = () => reject(reader.error || new Error("The selected document could not be read."));
+    reader.readAsDataURL(file);
+  });
+}
+
+function getErrorMessage(error) {
+  return error instanceof Error ? error.message : "The request could not be completed.";
+}
+
 function SheetRegisterPanel({ currentUser, activeDepartment, sheetKey }) {
   const schema = SHEETS_SCHEMA[sheetKey];
   const editable = canEditSheet(currentUser, activeDepartment, sheetKey);
@@ -47,11 +67,13 @@ function SheetRegisterPanel({ currentUser, activeDepartment, sheetKey }) {
   const [rows, setRows] = useState([]);
   const [formValues, setFormValues] = useState(() => getDefaultFormState(sheetKey));
   const [statusMessage, setStatusMessage] = useState("");
+  const [errorMessage, setErrorMessage] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [periodFilter, setPeriodFilter] = useState("ALL");
   const [linkedFileData, setLinkedFileData] = useState(null);
+  const [editingKey, setEditingKey] = useState("");
 
   // Modals: Printable PDF Voucher, Document Preview, and Finance Approval Modal
   const [voucherRow, setVoucherRow] = useState(null);
@@ -61,18 +83,36 @@ function SheetRegisterPanel({ currentUser, activeDepartment, sheetKey }) {
   const [financeNote, setFinanceNote] = useState("");
   const [financeFile, setFinanceFile] = useState(null);
 
-  useEffect(() => {
-    setFormValues(getDefaultFormState(sheetKey));
-    setStatusMessage("");
-    setLinkedFileData(null);
-    setPeriodFilter("ALL");
-    loadRows();
-  }, [sheetKey, activeDepartment]);
+  const loadRows = useCallback(async () => {
+    try {
+      const data = await fetchSheetRows(sheetKey);
+      setRows(data);
+      setErrorMessage("");
+    } catch (error) {
+      setRows([]);
+      setErrorMessage(getErrorMessage(error));
+    }
+  }, [sheetKey]);
 
-  async function loadRows() {
-    const data = await fetchSheetRows(sheetKey);
-    setRows(data);
-  }
+  useEffect(() => {
+    let active = true;
+    fetchSheetRows(sheetKey)
+      .then((data) => {
+        if (active) {
+          setRows(data);
+          setErrorMessage("");
+        }
+      })
+      .catch((error) => {
+        if (active) {
+          setRows([]);
+          setErrorMessage(getErrorMessage(error));
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [sheetKey, activeDepartment]);
 
   function updateField(key, value) {
     setFormValues((prev) => ({ ...prev, [key]: value }));
@@ -82,37 +122,74 @@ function SheetRegisterPanel({ currentUser, activeDepartment, sheetKey }) {
     e.preventDefault();
     if (!editable) return;
 
-    const payload = {
-      ...formValues,
-      requestedBy: currentUser?.name || currentUser?.email || "Staff",
-    };
+    try {
+      setErrorMessage("");
+      const payload = {
+        ...formValues,
+        ...(sheetKey === "FILE_REGISTER"
+          ? { scope: (formValues.scope || []).join(", ") }
+          : {}),
+        requestedBy: currentUser?.name || currentUser?.email || "Staff",
+      };
 
-    const saved = await insertSheetRow(sheetKey, payload);
-    const keyVal = formValues[schema.relationalKeyField] || "Record";
-    setStatusMessage(`Appended [${keyVal}] directly to ${schema.title}.`);
-    setFormValues(getDefaultFormState(sheetKey));
-    await loadRows();
+      const isEditing = Boolean(editingKey);
+      const saved = isEditing
+        ? await updateSheetRowByKey(
+            sheetKey,
+            schema.relationalKeyField,
+            editingKey,
+            payload,
+          )
+        : await insertSheetRow(sheetKey, payload);
+      const keyVal = formValues[schema.relationalKeyField] || "Record";
+      setStatusMessage(
+        isEditing
+          ? `Updated [${editingKey}] in ${schema.title}; linked records were synchronized.`
+          : `Appended [${keyVal}] directly to ${schema.title}.`,
+      );
+      setEditingKey("");
+      setFormValues(getDefaultFormState(sheetKey));
+      await loadRows();
 
-    if (sheetKey === "REQUISITION") {
-      setVoucherRow(saved);
+      if (sheetKey === "REQUISITION" && !isEditing) {
+        setVoucherRow(saved);
+      }
+    } catch (error) {
+      setErrorMessage(getErrorMessage(error));
     }
   }
 
+  function handleEditFileRegister(row) {
+    const cargoCurrency = REGISTER_CURRENCIES.find((currency) => row[currency]) || "USD";
+    const values = Object.fromEntries(
+      schema.fields.map((field) => [field.key, row[field.key] || ""]),
+    );
+    setFormValues({
+      ...getDefaultFormState(sheetKey),
+      ...values,
+      cargoCurrency,
+      cargoValue: row[cargoCurrency] || "",
+      scope: normalizeDocumentationScopes(row.scope),
+    });
+    setEditingKey(row.fileNumber);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
   // Operations / Operations Manager / Admin: Save signed paper copy
-  function handleUploadSignedPhoto(requisitionNumber, file) {
+  async function handleUploadSignedPhoto(requisitionNumber, file) {
     if (!file || !canUploadSigned) return;
-    const reader = new FileReader();
-    reader.onload = async () => {
+    try {
+      setErrorMessage("");
       const updated = await attachSignedRequisition(
         requisitionNumber,
-        reader.result,
+        await readFileAsDataUrl(file),
         file.name,
         currentUser?.name || currentUser?.email
       );
       setRows(updated);
       setStatusMessage(`Signed requisition saved for ${requisitionNumber}.`);
-    };
-    reader.readAsDataURL(file);
+    } catch (error) {
+      setErrorMessage(getErrorMessage(error));
+    }
   }
 
   // Finance (and Admin): Submit Approve / Disapprove + Attach Decision Copy
@@ -120,14 +197,16 @@ function SheetRegisterPanel({ currentUser, activeDepartment, sheetKey }) {
     e.preventDefault();
     if (!financeActionRow || !canFinanceApprove) return;
 
-    const saveDecision = async (fileDataUrl, fileName) => {
+    try {
+      setErrorMessage("");
+      const fileDataUrl = financeFile ? await readFileAsDataUrl(financeFile) : "";
       const updated = await updateRequisitionFinanceDecision(
         financeActionRow.requisitionNumber,
         {
           decision: financeDecision,
           note: financeNote,
           fileDataUrl,
-          fileName,
+          fileName: financeFile?.name || "",
           decidedBy: currentUser?.name || currentUser?.email || "Finance",
         }
       );
@@ -138,14 +217,8 @@ function SheetRegisterPanel({ currentUser, activeDepartment, sheetKey }) {
       setFinanceActionRow(null);
       setFinanceNote("");
       setFinanceFile(null);
-    };
-
-    if (financeFile) {
-      const reader = new FileReader();
-      reader.onload = () => saveDecision(reader.result, financeFile.name);
-      reader.readAsDataURL(financeFile);
-    } else {
-      await saveDecision("", "");
+    } catch (error) {
+      setErrorMessage(getErrorMessage(error));
     }
   }
 
@@ -211,6 +284,11 @@ function SheetRegisterPanel({ currentUser, activeDepartment, sheetKey }) {
 
   return (
     <div>
+      {errorMessage && (
+        <p role="alert" style={{ color: "#b91c1c", fontWeight: 600 }}>
+          Unable to complete this request: {errorMessage}
+        </p>
+      )}
       {editable ? (
         <form
           onSubmit={handleFormSubmit}
@@ -223,7 +301,7 @@ function SheetRegisterPanel({ currentUser, activeDepartment, sheetKey }) {
           }}
         >
           <h3 style={{ marginTop: 0, marginBottom: "12px", color: "#0f172a" }}>
-            {schema.title} — Register Form
+            {schema.title} — {editingKey ? `Edit ${editingKey}` : "Register Form"}
           </h3>
 
           <div
@@ -234,13 +312,64 @@ function SheetRegisterPanel({ currentUser, activeDepartment, sheetKey }) {
             }}
           >
             {schema.fields.map((field) => (
-              <div key={field.key} style={{ display: "flex", flexDirection: "column" }}>
-                <label style={{ fontSize: "0.78rem", fontWeight: 700, marginBottom: "4px" }}>
-                  {field.label} {field.required && <span style={{ color: "#dc2626" }}>*</span>}
-                </label>
-                {field.type === "select" ? (
+              <div
+                key={field.key}
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gridColumn: field.type === "multi-select" ? "1 / -1" : undefined,
+                }}
+              >
+                {field.type !== "multi-select" && (
+                  <label style={{ fontSize: "0.78rem", fontWeight: 700, marginBottom: "4px" }}>
+                    {field.label} {field.required && <span style={{ color: "#dc2626" }}>*</span>}
+                  </label>
+                )}
+                {field.type === "multi-select" ? (
+                  <fieldset
+                    style={{
+                      margin: 0,
+                      padding: "10px 12px",
+                      border: "1px solid #cbd5e1",
+                      borderRadius: "6px",
+                    }}
+                  >
+                    <legend style={{ padding: "0 4px", fontSize: "0.78rem", fontWeight: 700 }}>
+                      {field.label}
+                    </legend>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "12px 18px" }}>
+                      {field.options.map((option) => (
+                        <label
+                          key={option}
+                          style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={(formValues[field.key] || []).includes(option.toUpperCase())}
+                            onChange={(event) => {
+                              const selected = new Set(formValues[field.key] || []);
+                              if (event.target.checked) selected.add(option.toUpperCase());
+                              else selected.delete(option.toUpperCase());
+                              updateField(
+                                field.key,
+                                field.options
+                                  .map((scope) => scope.toUpperCase())
+                                  .filter((scope) => selected.has(scope)),
+                              );
+                            }}
+                          />
+                          {option}
+                        </label>
+                      ))}
+                    </div>
+                    <small style={{ display: "block", marginTop: "8px", color: "#64748b" }}>
+                      Select any combination of scopes.
+                    </small>
+                  </fieldset>
+                ) : field.type === "select" ? (
                   <select
                     required={field.required}
+                    disabled={Boolean(editingKey && field.key === schema.relationalKeyField)}
                     value={formValues[field.key] || ""}
                     onChange={(e) => updateField(field.key, e.target.value)}
                     style={{ padding: "8px", borderRadius: "5px", border: "1px solid #cbd5e1" }}
@@ -257,6 +386,7 @@ function SheetRegisterPanel({ currentUser, activeDepartment, sheetKey }) {
                     type={field.type || "text"}
                     step={field.type === "number" ? "any" : undefined}
                     required={field.required}
+                    disabled={Boolean(editingKey && field.key === schema.relationalKeyField)}
                     placeholder={field.placeholder || ""}
                     value={formValues[field.key] || ""}
                     onChange={(e) => updateField(field.key, e.target.value)}
@@ -400,10 +530,30 @@ function SheetRegisterPanel({ currentUser, activeDepartment, sheetKey }) {
                 cursor: "pointer",
               }}
             >
-              {sheetKey === "REQUISITION"
+              {editingKey
+                ? "Save Changes"
+                : sheetKey === "REQUISITION"
                 ? "Append to Register & Download PDF Voucher"
                 : `Append to ${schema.title}`}
             </button>
+            {editingKey && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingKey("");
+                  setFormValues(getDefaultFormState(sheetKey));
+                }}
+                style={{
+                  padding: "9px 14px",
+                  borderRadius: "5px",
+                  border: "1px solid #cbd5e1",
+                  background: "#fff",
+                  cursor: "pointer",
+                }}
+              >
+                Cancel Edit
+              </button>
+            )}
             {statusMessage && <span style={{ color: "#15803d", fontWeight: 600 }}>{statusMessage}</span>}
           </div>
         </form>
@@ -547,6 +697,9 @@ function SheetRegisterPanel({ currentUser, activeDepartment, sheetKey }) {
           <thead>
             <tr style={{ background: "#dce6f1", textAlign: "left" }}>
               <th style={{ padding: "8px", borderBottom: "1px solid #94a3b8" }}>KEY LINK</th>
+              {sheetKey === "FILE_REGISTER" && editable && (
+                <th style={{ padding: "8px", borderBottom: "1px solid #94a3b8" }}>ACTIONS</th>
+              )}
               {sheetKey === "REQUISITION" && (
                 <>
                   <th style={{ padding: "8px", borderBottom: "1px solid #94a3b8", whiteSpace: "nowrap" }}>
@@ -568,7 +721,11 @@ function SheetRegisterPanel({ currentUser, activeDepartment, sheetKey }) {
             {filteredRows.length === 0 ? (
               <tr>
                 <td
-                  colSpan={schema.tableColumns.length + (sheetKey === "REQUISITION" ? 3 : 1)}
+                  colSpan={
+                    schema.tableColumns.length +
+                    (sheetKey === "REQUISITION" ? 3 : 1) +
+                    (sheetKey === "FILE_REGISTER" && editable ? 1 : 0)
+                  }
                   style={{ padding: "16px", textAlign: "center" }}
                 >
                   No records match this view in {schema.title}.
@@ -598,6 +755,24 @@ function SheetRegisterPanel({ currentUser, activeDepartment, sheetKey }) {
                       </button>
                     </td>
 
+                    {sheetKey === "FILE_REGISTER" && editable && (
+                      <td style={{ padding: "8px", whiteSpace: "nowrap" }}>
+                        <button
+                          type="button"
+                          onClick={() => handleEditFileRegister(row)}
+                          style={{
+                            padding: "4px 8px",
+                            border: "1px solid #cbd5e1",
+                            borderRadius: "4px",
+                            background: "#fff",
+                            cursor: "pointer",
+                          }}
+                        >
+                          Edit
+                        </button>
+                      </td>
+                    )}
+
                     {sheetKey === "REQUISITION" && (
                       <>
                         {/* Column 1: Download PDF Voucher + Operations/Manager/Admin Signed Copy Upload */}
@@ -620,14 +795,14 @@ function SheetRegisterPanel({ currentUser, activeDepartment, sheetKey }) {
                               Download PDF
                             </button>
 
-                            {row.signedCopyDataUrl ? (
+                            {row.signedCopyId ? (
                               <button
                                 type="button"
                                 onClick={() =>
                                   setDocPreviewModal({
                                     title: `Signed Requisition Copy — ${row.requisitionNumber}`,
                                     meta: `Saved by ${row.signedUploadedBy} on ${row.signedUploadedAt}`,
-                                    dataUrl: row.signedCopyDataUrl,
+                                    driveFileId: row.signedCopyId,
                                   })
                                 }
                                 style={{
@@ -700,7 +875,7 @@ function SheetRegisterPanel({ currentUser, activeDepartment, sheetKey }) {
                               {status}
                             </span>
 
-                            {row.financeDocDataUrl && (
+                            {row.financeDocId && (
                               <button
                                 type="button"
                                 onClick={() =>
@@ -709,7 +884,7 @@ function SheetRegisterPanel({ currentUser, activeDepartment, sheetKey }) {
                                     meta: `${status} by ${row.approvalBy} on ${row.approvalAt}${
                                       row.approvalNote ? ` | Note: ${row.approvalNote}` : ""
                                     }`,
-                                    dataUrl: row.financeDocDataUrl,
+                                    driveFileId: row.financeDocId,
                                   })
                                 }
                                 style={{
@@ -917,18 +1092,14 @@ function SheetRegisterPanel({ currentUser, activeDepartment, sheetKey }) {
               </button>
             </div>
 
-            {docPreviewModal.dataUrl?.startsWith("data:application/pdf") ? (
+            {docPreviewModal.driveFileId ? (
               <iframe
-                src={docPreviewModal.dataUrl}
+                src={`https://drive.google.com/file/d/${encodeURIComponent(docPreviewModal.driveFileId)}/preview`}
                 title="Document Preview"
                 style={{ width: "100%", height: "70vh", border: "1px solid #cbd5e1" }}
               />
             ) : (
-              <img
-                src={docPreviewModal.dataUrl}
-                alt="Attached Document"
-                style={{ width: "100%", borderRadius: "6px", border: "1px solid #cbd5e1" }}
-              />
+              <p role="alert">This attachment has no Google Drive file ID.</p>
             )}
           </div>
         </div>

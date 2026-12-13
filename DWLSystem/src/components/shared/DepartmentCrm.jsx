@@ -1,6 +1,12 @@
 // src/components/shared/DepartmentCrm.jsx
 import { useEffect, useMemo, useState } from "react";
-import { canEditCrm, CRM_SCHEMA, DEPARTMENT_CONFIG } from "../../config/permissionsAndSchema";
+import {
+  canEditCrm,
+  CRM_PIPELINE_STAGES,
+  CRM_SCHEMA,
+  DEPARTMENT_CONFIG,
+  normalizePipelineStage,
+} from "../../config/permissionsAndSchema";
 import { fetchAllTables, insertSheetRow } from "../../services/sheetsApi";
 
 function DepartmentCrm({ currentUser, activeDepartment }) {
@@ -8,12 +14,13 @@ function DepartmentCrm({ currentUser, activeDepartment }) {
   const [registerRows, setRegisterRows] = useState([]);
   const [costingRows, setCostingRows] = useState([]);
   const [formValues, setFormValues] = useState({
-    pipelineStage: "LEAD",
+    pipelineStage: "NEW LEAD",
     creditTerms: "PREPAID / COD",
   });
   const [search, setSearch] = useState("");
   const [stageFilter, setStageFilter] = useState("ALL");
   const [statusMsg, setStatusMsg] = useState("");
+  const [errorMsg, setErrorMsg] = useState("");
 
   const editable = canEditCrm(currentUser, activeDepartment);
   const crmTitle = DEPARTMENT_CONFIG[activeDepartment]?.crmTitle || "Department CRM";
@@ -33,15 +40,30 @@ function DepartmentCrm({ currentUser, activeDepartment }) {
     e.preventDefault();
     if (!editable) return;
 
-    await insertSheetRow("CRM_CLIENTS", formValues);
-    setStatusMsg(`Added ${formValues.companyName} (${formValues.clientCode}) to CRM.`);
-    setFormValues({ pipelineStage: "LEAD", creditTerms: "PREPAID / COD" });
-    await loadCrmData();
+    setErrorMsg("");
+    try {
+      await insertSheetRow("CRM_CLIENTS", formValues);
+      setStatusMsg(`Added ${formValues.companyName} (${formValues.clientCode}) to CRM.`);
+      setFormValues({ pipelineStage: "NEW LEAD", creditTerms: "PREPAID / COD" });
+      try {
+        await loadCrmData();
+      } catch (error) {
+        setErrorMsg(
+          error instanceof Error
+            ? `Record saved, but CRM refresh failed: ${error.message}`
+            : "Record saved, but CRM could not be refreshed.",
+        );
+      }
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : "The CRM record could not be saved.");
+    }
   }
 
   const filteredClients = useMemo(() => {
     return clients.filter((c) => {
-      const matchesStage = stageFilter === "ALL" || c.pipelineStage === stageFilter;
+      const matchesStage =
+        stageFilter === "ALL" ||
+        normalizePipelineStage(c.pipelineStage) === stageFilter;
       const q = search.trim().toLowerCase();
       const matchesSearch =
         !q || Object.values(c).some((v) => String(v || "").toLowerCase().includes(q));
@@ -118,6 +140,7 @@ function DepartmentCrm({ currentUser, activeDepartment }) {
               Register Client Account
             </button>
             {statusMsg && <span style={{ color: "#15803d", fontWeight: 600 }}>{statusMsg}</span>}
+            {errorMsg && <span role="alert" style={{ color: "#b91c1c", fontWeight: 600 }}>{errorMsg}</span>}
           </div>
         </form>
       )}
@@ -137,11 +160,11 @@ function DepartmentCrm({ currentUser, activeDepartment }) {
           style={{ padding: "8px", borderRadius: "5px", border: "1px solid #cbd5e1" }}
         >
           <option value="ALL">All Stages</option>
-          <option value="LEAD">LEAD</option>
-          <option value="QUOTE SENT">QUOTE SENT</option>
-          <option value="ACTIVE CLIENT">ACTIVE CLIENT</option>
-          <option value="VIP ACCOUNT">VIP ACCOUNT</option>
-          <option value="ON HOLD">ON HOLD</option>
+          {CRM_PIPELINE_STAGES.map((stage) => (
+            <option key={stage} value={stage}>
+              {stage}
+            </option>
+          ))}
         </select>
       </div>
 

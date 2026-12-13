@@ -1,64 +1,50 @@
-// src/data/authUsers.js
-import { createSaltedHash } from "../utils/passwordCrypto";
+const PASSWORD_HASH_ITERATIONS = 310_000;
 
-export async function buildInitialUsers() {
-  const seedAccounts = [
-    {
-      name: "System Administrator",
-      email: "admin@diamondwl.com",
-      password: "123",
-      role: "Admin",
-      department: "All",
-    },
-    {
-      name: "Kanimba Janvier",
-      email: "opsmanager@diamondwl.com",
-      password: "123",
-      role: "Operations Manager",
-      department: "Operations",
-    },
-    {
-      name: "Opportune Irakoze",
-      email: "operations@diamondwl.com",
-      password: "123",
-      role: "Department",
-      department: "Operations",
-    },
-    {
-      name: "Mukamurara Speciose",
-      email: "finance@diamondwl.com",
-      password: "123",
-      role: "Department",
-      department: "Finance",
-    },
-    {
-      name: "Sales Manager",
-      email: "sales@diamondwl.com",
-      password: "123",
-      role: "Department",
-      department: "Sales",
-    },
-    {
-      name: "Clearing Officer",
-      email: "clearing@diamondwl.com",
-      password: "123",
-      role: "Department",
-      department: "Clearing",
-    },
-  ];
+function encodeBase64(bytes) {
+  let binary = "";
+  bytes.forEach((byte) => {
+    binary += String.fromCharCode(byte);
+  });
+  return btoa(binary);
+}
 
-  return Promise.all(
-    seedAccounts.map(async (account, index) => {
-      const { salt, passwordHash } = await createSaltedHash(account.password);
-      return {
-        id: index + 1,
-        name: account.name,
-        email: account.email,
-        salt,
-        passwordHash,
-        role: account.role,
-        department: account.department,
-      };
-    })
+function decodeBase64(value) {
+  return Uint8Array.from(atob(value), (char) => char.charCodeAt(0));
+}
+
+export async function derivePasswordHash(password, salt) {
+  if (!globalThis.crypto?.subtle) {
+    throw new Error("Secure password hashing is unavailable in this browser.");
+  }
+
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"],
   );
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: "PBKDF2",
+      salt: decodeBase64(salt),
+      iterations: PASSWORD_HASH_ITERATIONS,
+      hash: "SHA-256",
+    },
+    key,
+    256,
+  );
+  return encodeBase64(new Uint8Array(bits));
+}
+
+export async function createPasswordVerifier(password) {
+  if (password.length < 12) {
+    throw new Error("Passwords must contain at least 12 characters.");
+  }
+
+  const salt = encodeBase64(crypto.getRandomValues(new Uint8Array(16)));
+  return {
+    salt,
+    passwordHash: await derivePasswordHash(password, salt),
+  };
 }

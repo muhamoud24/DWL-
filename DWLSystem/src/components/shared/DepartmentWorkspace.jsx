@@ -4,13 +4,26 @@ import {
   DEPARTMENT_CONFIG,
   SHEETS_SCHEMA,
 } from "../../config/permissionsAndSchema";
+import ClearingDashboard from "../dashboards/ClearingDashboard";
+import FinanceDashboard from "../dashboards/FinanceDashboard";
+import OperationsDashboard from "../dashboards/OperationsDashboard";
+import SalesDashboard from "../dashboards/SalesDashboard";
 import DepartmentCrm from "./DepartmentCrm";
 import DepartmentOverview from "./DepartmentOverview";
+import DocumentSigningDesk from "./DocumentSigningDesk";
 import SheetRegisterPanel from "./SheetRegisterPanel";
+
+const DEPARTMENT_DASHBOARDS = {
+  Sales: SalesDashboard,
+  Operations: OperationsDashboard,
+  Finance: FinanceDashboard,
+  Clearing: ClearingDashboard,
+};
 
 function DepartmentWorkspace({ currentUser, activeDepartment }) {
   const config = DEPARTMENT_CONFIG[activeDepartment];
-  const [activeSubTab, setActiveSubTab] = useState("OVERVIEW");
+  const Dashboard = DEPARTMENT_DASHBOARDS[activeDepartment];
+  const [activeSubTab, setActiveSubTab] = useState("DASHBOARD");
 
   return (
     <div>
@@ -27,6 +40,21 @@ function DepartmentWorkspace({ currentUser, activeDepartment }) {
       >
         <button
           type="button"
+          onClick={() => setActiveSubTab("DASHBOARD")}
+          style={{
+            padding: "8px 14px",
+            borderRadius: "6px",
+            border: "none",
+            background: activeSubTab === "DASHBOARD" ? "#0f4c6c" : "#f1f5f9",
+            color: activeSubTab === "DASHBOARD" ? "#ffffff" : "#1e293b",
+            fontWeight: 700,
+            cursor: "pointer",
+          }}
+        >
+          Dashboard
+        </button>
+        <button
+          type="button"
           onClick={() => setActiveSubTab("OVERVIEW")}
           style={{
             padding: "8px 14px",
@@ -39,6 +67,21 @@ function DepartmentWorkspace({ currentUser, activeDepartment }) {
           }}
         >
           {activeDepartment} Overview
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveSubTab("SIGNING")}
+          style={{
+            padding: "8px 14px",
+            borderRadius: "6px",
+            border: "none",
+            background: activeSubTab === "SIGNING" ? "#0f4c6c" : "#f1f5f9",
+            color: activeSubTab === "SIGNING" ? "#ffffff" : "#1e293b",
+            fontWeight: 700,
+            cursor: "pointer",
+          }}
+        >
+          Document Signing
         </button>
 
         {config.hasCrm && (
@@ -80,8 +123,17 @@ function DepartmentWorkspace({ currentUser, activeDepartment }) {
       </div>
 
       {/* Render Active Sub-Tab */}
+      {activeSubTab === "DASHBOARD" && Dashboard && <Dashboard />}
+
       {activeSubTab === "OVERVIEW" && (
         <DepartmentOverview activeDepartment={activeDepartment} />
+      )}
+
+      {activeSubTab === "SIGNING" && (
+        <DocumentSigningDesk
+          currentUser={currentUser}
+          activeDepartment={activeDepartment}
+        />
       )}
 
       {activeSubTab === "CRM" && config.hasCrm && (

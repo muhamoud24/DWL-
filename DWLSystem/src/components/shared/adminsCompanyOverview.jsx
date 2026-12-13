@@ -80,6 +80,7 @@ function VisualBarList({ title, items, barColor = "#0f4c6c" }) {
 }
 
 function AdminCompanyOverview({ onNavigateDepartment }) {
+  const [loadError, setLoadError] = useState("");
   const [db, setDb] = useState({
     CRM_CLIENTS: [],
     FILE_REGISTER: [],
@@ -88,7 +89,22 @@ function AdminCompanyOverview({ onNavigateDepartment }) {
   });
 
   useEffect(() => {
-    fetchAllTables().then(setDb);
+    let active = true;
+    fetchAllTables()
+      .then((data) => {
+        if (active) {
+          setDb(data);
+          setLoadError("");
+        }
+      })
+      .catch((error) => {
+        if (active) {
+          setLoadError(error instanceof Error ? error.message : "Could not load Google Sheets data.");
+        }
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const { CRM_CLIENTS, FILE_REGISTER, REQUISITION, COSTING } = db;
@@ -157,6 +173,7 @@ function AdminCompanyOverview({ onNavigateDepartment }) {
 
   return (
     <div>
+      {loadError && <p className="login-error" role="alert">{loadError}</p>}
       <p style={{ marginTop: 0, color: "#475569", fontSize: "0.92rem" }}>
         Executive Company Pulse — Live visual summary aggregated across Sales,
         Operations, Finance, and Clearing.

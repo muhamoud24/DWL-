@@ -1,65 +1,112 @@
-// src/App.jsx
 import { useEffect, useState } from "react";
-import { buildInitialUsers } from "./data/authUsers";
 import DashboardPage from "./pages/dashboard";
 import LoginPage from "./pages/loginpage";
+import {
+  getAppStatus,
+  getSession,
+  isLocalPreviewMode,
+  isLocalTestMode,
+  logout,
+  setAppSession,
+} from "./services/appApi";
 
-const USERS_STORAGE_KEY = "dwl_users_v1";
-const SESSION_STORAGE_KEY = "dwl_active_session_v1";
+const SESSION_STORAGE_KEY = "dwl_session_v2";
 
 function App() {
-  const [users, setUsers] = useState([]);
-  const [currentUser, setCurrentUser] = useState(() => {
-    try {
-      const saved = localStorage.getItem(SESSION_STORAGE_KEY);
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  });
+  const [appStatus, setAppStatus] = useState(null);
+  const [currentUser, setCurrentUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [initializationError, setInitializationError] = useState("");
 
   useEffect(() => {
-    async function initUsers() {
-      const rawUsers = localStorage.getItem(USERS_STORAGE_KEY);
-      if (rawUsers) {
-        setUsers(JSON.parse(rawUsers));
-      } else {
-        const seeded = await buildInitialUsers();
-        localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(seeded));
-        setUsers(seeded);
+    async function initialize() {
+      try {
+        if (import.meta.env.DEV && isLocalPreviewMode()) {
+          setAppStatus({
+            googleEmail: "preview@example.invalid",
+            adminExists: true,
+            configured: true,
+            previewMode: true,
+            testDataMode: isLocalTestMode(),
+          });
+          setCurrentUser({
+            name: "Local UI Preview",
+            email: "preview@example.invalid",
+            role: "Admin",
+            department: "All",
+            active: true,
+          });
+          return;
+        }
+
+        const status = await getAppStatus();
+        setAppStatus(status);
+
+        const savedToken = sessionStorage.getItem(SESSION_STORAGE_KEY);
+        if (savedToken) {
+          setAppSession(savedToken);
+          try {
+            setCurrentUser(await getSession(savedToken));
+          } catch {
+            sessionStorage.removeItem(SESSION_STORAGE_KEY);
+            setAppSession("");
+          }
+        } else {
+          setAppSession("");
+        }
+      } catch (error) {
+        setInitializationError(
+          error instanceof Error ? error.message : "Unable to connect to the application.",
+        );
+      } finally {
+        setLoading(false);
       }
-      setLoading(false);
     }
-    initUsers();
+
+    initialize();
   }, []);
 
-  function handleLoginSuccess(userObj) {
-    setCurrentUser(userObj);
-    localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(userObj));
+  function handleLoginSuccess(authResult) {
+    setAppSession(authResult.token);
+    sessionStorage.setItem(SESSION_STORAGE_KEY, authResult.token);
+    setCurrentUser(authResult.user);
+    setAppStatus((status) => ({ ...status, adminExists: true }));
   }
 
-  function handleRegisterUser(newUser) {
-    const updated = [...users, newUser];
-    setUsers(updated);
-    localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(updated));
-  }
-
-  function handleLogout() {
-    setCurrentUser(null);
-    localStorage.removeItem(SESSION_STORAGE_KEY);
+  async function handleLogout() {
+    try {
+      await logout();
+    } finally {
+      sessionStorage.removeItem(SESSION_STORAGE_KEY);
+      setCurrentUser(null);
+    }
   }
 
   if (loading) {
-    return <div style={{ padding: "40px", textAlign: "center" }}>Loading DIAMOND System...</div>;
+    return <div className="app-loading">Connecting securely to DIAMOND System...</div>;
+  }
+
+  if (initializationError) {
+    return (
+      <main className="app-error" role="alert">
+        <h1>Unable to connect to DIAMOND System</h1>
+        <p>{initializationError}</p>
+        <p>
+          Open the deployed Apps Script web app and authorize your company Google
+          account. This system does not use browser-local data.
+        </p>
+        <button type="button" onClick={() => window.location.reload()}>
+          Try again
+        </button>
+      </main>
+    );
   }
 
   if (!currentUser) {
     return (
       <LoginPage
-        users={users}
+        appStatus={appStatus}
         onLoginSuccess={handleLoginSuccess}
-        onRegisterUser={handleRegisterUser}
       />
     );
   }
@@ -67,8 +114,8 @@ function App() {
   return (
     <DashboardPage
       currentUser={currentUser}
-      users={users}
       onLogout={handleLogout}
+      appStatus={appStatus}
     />
   );
 }
